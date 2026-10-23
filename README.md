@@ -1,6 +1,6 @@
 # Video Grabber 🎬
 
-**Video Grabber** là tiện ích mở rộng (Chrome Extension Manifest V3) mạnh mẽ dành cho các trình duyệt Chromium (Google Chrome, Microsoft Edge, Cốc Cốc, Brave), giúp tự động phát hiện, bắt luồng và tải video từ hầu hết các trang web — đặc biệt hỗ trợ chuyên sâu cho **YouTube**, **Facebook (kể cả Group kín)**, **TikTok** và **Instagram**.
+**Video Grabber** là tiện ích mở rộng (Chrome Extension Manifest V3) mạnh mẽ dành cho các trình duyệt Chromium (Google Chrome, Microsoft Edge, Cốc Cốc, Brave), giúp tự động phát hiện, bắt luồng và tải video từ hầu hết các trang web — đặc biệt hỗ trợ chuyên sâu cho **YouTube**, **Facebook (kể cả Group kín)**, **TikTok**, **Instagram** và **X (Twitter)**.
 
 ---
 
@@ -83,7 +83,15 @@
 2. Bấm vào icon extension → danh sách link tải sẽ hiển thị.
 3. Bấm **👁️ Xem thử** để xem video trước, hoặc bấm **⬇️ Tải** để lưu về máy.
 
-### 4. Các trang web xem phim, tin tức khác
+### 4. X (Twitter)
+
+1. Mở bất kỳ bài đăng (tweet) nào chứa video hoặc ảnh động GIF trên X / Twitter.
+2. Bấm vào icon extension:
+   - Video đang xem sẽ tự động được ghim ở đầu thẻ với tên tác giả (@user) và trích đoạn nội dung tweet.
+   - Lựa chọn độ phân giải mong muốn (**1080p**, **720p**, **480p**,...) tại danh sách chất lượng.
+3. Bấm **⬇️ Tải** để lưu trực tiếp file MP4 sắc nét về máy.
+
+### 5. Các trang web xem phim, tin tức khác
 
 1. Bật phát video trên trang web.
 2. Mở popup extension → chọn file video `.mp4` hoặc luồng stream tương ứng trong danh sách để tải.
@@ -117,7 +125,7 @@ flowchart TD
 download-video-extension/
 ├── manifest.json              # Khai báo quyền Manifest V3, Service Worker, Content Scripts
 ├── rules/
-│   └── referer.json           # DNR Rules: Tự động gắn Referer/Origin cho fbcdn, googlevideo, tiktok
+│   └── referer.json           # DNR Rules: Tự động gắn Referer/Origin cho fbcdn, googlevideo, tiktok, twimg
 ├── native-host/               # Module Native Messaging hỗ trợ tải YouTube HQ
 │   ├── install.ps1            # Script tự động đăng ký host vào Registry & cài đặt dependencies
 │   ├── vg_host.py             # Python Host giao tiếp với extension qua stdin/stdout

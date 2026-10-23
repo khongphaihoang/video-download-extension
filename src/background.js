@@ -12,8 +12,9 @@ import * as fb from './social/fb/background.js';
 import * as ig from './social/ig/background.js';
 import * as ytb from './social/ytb/background.js';
 import * as tiktok from './social/tiktok/background.js';
+import * as x from './social/x/background.js';
 
-const socialModules = [ytb, ig, fb, tiktok];
+const socialModules = [ytb, ig, fb, tiktok, x];
 
 // Logger tiện ích cho background script
 const log = {

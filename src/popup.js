@@ -10,8 +10,9 @@ import * as fb from './social/fb/popup.js';
 import * as ig from './social/ig/popup.js';
 import * as ytb from './social/ytb/popup.js';
 import * as tiktok from './social/tiktok/popup.js';
+import * as x from './social/x/popup.js';
 
-const socialModules = [ytb, ig, fb, tiktok];
+const socialModules = [ytb, ig, fb, tiktok, x];
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -62,6 +63,8 @@ let allItems = [];
 let kindFilter = 'current';
 let isDetecting = true;
 let statusTimeout = null;
+let selectedHeroKey = null;
+let autoStartHeroPreview = false;
 
 const KIND_ORDER = { file: 0, 'yt-adaptive': 1 };
 const hqProgressHandlers = new Map();
@@ -276,6 +279,20 @@ function getFilename(item, info) {
     const code = info.videoCode || info.code;
     return `facebook_${code}.mp4`;
   }
+    if (info.platform === 'x') {
+    const code = info.code || (item.pageUrl && item.pageUrl.match(/\/(?:status|statuses)\/([0-9]{5,25})/i)?.[1]);
+    let author = info.author ? info.author.replace(/[@\s]+/g, '_').trim() : '';
+    let title = info.title || item.title || item.pageTitle || '';
+    title = title.replace(/\s*\/ X$/i, '').replace(/\s*on X:?\s*["“].+?["”]?$/i, '').trim();
+    title = title.replace(/https?:\/\/t\.co\/[A-Za-z0-9]+/g, '').trim();
+    title = title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim().slice(0, 60);
+    author = author.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim().slice(0, 25);
+    const parts = ['x'];
+    if (author) parts.push(author);
+    if (title) parts.push(title);
+    if (code) parts.push(code);
+    return (parts.length > 1 ? parts.join('_') : 'x_video') + '.mp4';
+  }
   if (info.platform === 'tiktok') {
     const code = info.code || (item.pageUrl && item.pageUrl.match(/\/(?:video|v|photo|share\/video)\/([0-9]{15,25})/i)?.[1]);
     let title = info.title || item.title || item.pageTitle || 'tiktok_video';
@@ -290,6 +307,7 @@ function getFilename(item, info) {
     if (info.platform === 'instagram') return 'instagram_video.mp4';
     if (info.platform === 'facebook') return 'facebook_video.mp4';
     if (info.platform === 'tiktok') return 'tiktok_video.mp4';
+    if (info.platform === 'x') return 'x_video.mp4';
   } catch { /* ignore */ }
   return 'video.mp4';
 }
@@ -395,7 +413,8 @@ function isSingleVideoPage(url) {
     || /instagram\.com\/(?:p|reel|reels)\//i.test(url)
     || /tiktok\.com\/.*\/video\//i.test(url)
     || /tiktok\.com\/.*\/v\//i.test(url)
-    || /tiktok\.com\/.*\/photo\//i.test(url);
+    || /tiktok\.com\/.*\/photo\//i.test(url)
+    || /(?:x\.com|twitter\.com)\/.*\/status\//i.test(url);
 }
 
 function visibleItems() {
@@ -404,6 +423,7 @@ function visibleItems() {
       || (fb.matchVideoCode && fb.matchVideoCode(currentTabUrl))
       || (tiktok.matchVideoCode && tiktok.matchVideoCode(currentTabUrl))
       || (ig.matchVideoCode && ig.matchVideoCode(currentTabUrl))
+      || (x.matchVideoCode && x.matchVideoCode(currentTabUrl))
       || null;
 
     if (currentTabCode) {
@@ -532,16 +552,24 @@ function render() {
   el.resultsContainer.classList.remove('hidden');
 
   // Tách Current / Hero Video và Các video khác
-  const heroItem = displayItems[0];
+  let heroItem = null;
+  if (selectedHeroKey) {
+    heroItem = displayItems.find((it) => getItemKey(it) === selectedHeroKey || it.url === selectedHeroKey);
+  }
+  if (!heroItem) {
+    heroItem = displayItems[0];
+  }
+
   // Ở tab "⚡ Đang xem" CHỈ hiển thị đúng video đang xem, không lẫn các video khác được prefetch ngầm
   const otherItems = isAllFilter
-    ? displayItems.slice(1)
+    ? displayItems.filter((it) => it !== heroItem)
     : (kindFilter === 'current' ? [] : allItems.filter((it) => it !== heroItem));
 
   // Render Hero Card
   el.heroCardWrap.innerHTML = '';
   if (heroItem) {
-    el.heroCardWrap.appendChild(renderHeroCard(heroItem));
+    el.heroCardWrap.appendChild(renderHeroCard(heroItem, autoStartHeroPreview));
+    autoStartHeroPreview = false;
   }
 
   // Render Other Items
@@ -568,7 +596,7 @@ function render() {
 
 // ------------------------------------------------------------ Render Hero Card
 
-function renderHeroCard(item) {
+function renderHeroCard(item, autoPreview = false) {
   const info = parseItemInfo(item);
   const itemKey = getItemKey(item);
 
@@ -732,14 +760,14 @@ function renderHeroCard(item) {
     hqLabel.innerHTML = '⭐ Ghép HQ (yt-dlp):';
 
     hqSelect = document.createElement('select');
-    hqSelect.className = 'hq-select';
-    [
-      ['', 'Chọn độ phân giải cao…'],
-      ['2160', '4K Ultra HD (2160p)'],
-      ['1440', '2K Quad HD (1440p)'],
-      ['1080', 'Full HD 1080p'],
-      ['720', 'HD 720p'],
-    ].forEach(([val, txt]) => {
+      hqSelect.className = 'hq-select';
+      [
+        ['', 'Chọn độ phân giải cao…'],
+        ['2160', '4K Ultra HD (2160p)'],
+        ['1440', '2K Quad HD (1440p)'],
+        ['1080', 'Full HD 1080p'],
+        ['720', 'HD 720p'],
+      ].forEach(([val, txt]) => {
       const opt = document.createElement('option');
       opt.value = val;
       opt.textContent = txt;
@@ -880,12 +908,35 @@ function renderHeroCard(item) {
       video.autoplay = true;
       video.muted = true;
       video.playsInline = true;
-      video.onerror = () => {
+      video.onerror = async () => {
         if (!isPreviewing) return;
+        if (tabId != null) {
+          playerWrap.innerHTML = '<div class="preview-loading"><span class="spinner"></span> Đang nạp video xem thử từ phiên tab…</div>';
+          const fallbackRes = await fetchPreviewFromTab(tabId, activePreviewUrl);
+          if (!isPreviewing) return;
+          if (fallbackRes && fallbackRes.ok && fallbackRes.dataUrl) {
+            const [hdr, b64] = fallbackRes.dataUrl.split(',');
+            const mime = hdr.match(/:(.*?);/)?.[1] || fallbackRes.mimeType || 'video/mp4';
+            const bin = atob(b64);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            const blob = new Blob([bytes], { type: mime });
+            previewBlobUrl = URL.createObjectURL(blob);
+
+            playerWrap.innerHTML = '';
+            const fallbackVideo = document.createElement('video');
+            fallbackVideo.src = previewBlobUrl;
+            fallbackVideo.controls = true;
+            fallbackVideo.autoplay = true;
+            fallbackVideo.playsInline = true;
+            playerWrap.appendChild(fallbackVideo);
+            return;
+          }
+        }
         playerWrap.innerHTML = `<div class="preview-error">
           ${isTikTok
             ? 'Không thể xem thử trực tiếp do hạn chế phiên TikTok. Bạn hãy bấm nút <b>Tải xuống</b> để lưu video.'
-            : 'Không phát được bản xem thử. Link có thể đã hết hạn hoặc chỉ có luồng hình.'}
+            : 'Không phát được bản xem thử trực tiếp. Bạn hãy bấm nút <b>Tải xuống</b> để lưu video.'}
         </div>`;
       };
       playerWrap.appendChild(video);
@@ -914,6 +965,12 @@ function renderHeroCard(item) {
 
   btnPreview.addEventListener('click', togglePreview);
   thumbBox.addEventListener('click', togglePreview);
+
+  if (autoPreview) {
+    setTimeout(() => {
+      if (!isPreviewing) togglePreview();
+    }, 60);
+  }
 
   const btnCopy = document.createElement('button');
   btnCopy.className = 'btn-secondary-action';
@@ -951,9 +1008,9 @@ function createThumbnailFallback(platform) {
   div.className = 'hero-thumbnail-fallback';
   div.textContent =
     platform === 'youtube' ? '▶️' :
-    platform === 'facebook' ? '🔵' :
-    platform === 'tiktok' ? '🎵' :
-    platform === 'instagram' ? '📸' : '🎬';
+      platform === 'facebook' ? '🔵' :
+        platform === 'tiktok' ? '🎵' :
+          platform === 'instagram' ? '📸' : platform === 'x' ? '𝕏' : '🎬';
   return div;
 }
 
@@ -961,16 +1018,20 @@ function createThumbnailFallback(platform) {
 
 function renderOtherItem(item) {
   const info = parseItemInfo(item);
+  const itemKey = getItemKey(item);
+  const isSelected = selectedHeroKey && (selectedHeroKey === itemKey || selectedHeroKey === item.url);
+
   const li = document.createElement('li');
-  li.className = 'other-item';
+  li.className = 'other-item' + (isSelected ? ' is-selected' : '');
+  li.title = 'Bấm để xem thử và tải video này';
 
   const icon = document.createElement('div');
   icon.className = 'other-item-icon';
   icon.textContent =
     info.platform === 'youtube' ? '▶️' :
-    info.platform === 'facebook' ? '🔵' :
-    info.platform === 'tiktok' ? '🎵' :
-    info.platform === 'instagram' ? '📸' : '🎬';
+      info.platform === 'facebook' ? '🔵' :
+        info.platform === 'tiktok' ? '🎵' :
+          info.platform === 'instagram' ? '📸' : info.platform === 'x' ? '𝕏' : '🎬';
 
   const main = document.createElement('div');
   main.className = 'other-item-main';
@@ -986,24 +1047,52 @@ function renderOtherItem(item) {
 
   main.append(title, sub);
 
+  function selectAndPreview(e) {
+    if (e) e.stopPropagation();
+    selectedHeroKey = itemKey;
+    autoStartHeroPreview = true;
+    render();
+    if (el.mainContainer) {
+      el.mainContainer.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  // Click vào toàn bộ card để đưa lên Hero Card và tự động phát preview
+  li.addEventListener('click', selectAndPreview);
+
   const actions = document.createElement('div');
   actions.className = 'other-item-actions';
 
+  // Nút [👁️ Xem] (Preview)
+  const prevBtn = document.createElement('button');
+  prevBtn.className = 'btn-mini preview';
+  prevBtn.innerHTML = '👁️ Xem';
+  prevBtn.title = 'Xem thử video này trước khi tải';
+  prevBtn.addEventListener('click', selectAndPreview);
+
+  // Nút [⬇️ Tải]
   const dlBtn = document.createElement('button');
   dlBtn.className = 'btn-mini primary';
   dlBtn.textContent = '⬇️ Tải';
-  dlBtn.addEventListener('click', () => runDownload([item], dlBtn));
+  dlBtn.title = 'Tải trực tiếp video này';
+  dlBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    runDownload([item], dlBtn);
+  });
 
+  // Nút [Copy]
   const cpBtn = document.createElement('button');
   cpBtn.className = 'btn-mini';
   cpBtn.textContent = 'Copy';
-  cpBtn.addEventListener('click', async () => {
+  cpBtn.title = 'Sao chép link tải';
+  cpBtn.addEventListener('click', async (e) => {
+    e.stopPropagation();
     await navigator.clipboard.writeText(item.url);
     cpBtn.textContent = '✓';
     setTimeout(() => (cpBtn.textContent = 'Copy'), 1200);
   });
 
-  actions.append(dlBtn, cpBtn);
+  actions.append(prevBtn, dlBtn, cpBtn);
   li.append(icon, main, actions);
   return li;
 }
@@ -1080,8 +1169,8 @@ async function runDownload(items, button) {
         if (bad.length) {
           for (const b of bad) {
             if (b.state === 'complete') {
-              chrome.downloads.removeFile(b.id).catch(() => {});
-              chrome.downloads.erase({ id: b.id }).catch(() => {});
+              chrome.downloads.removeFile(b.id).catch(() => { });
+              chrome.downloads.erase({ id: b.id }).catch(() => { });
             }
           }
           setStatus('Máy chủ chặn tải trực tiếp. Tiện ích đang thử phương thức tải phụ qua tab…', 'warn', 4000);
@@ -1225,6 +1314,7 @@ async function load() {
   }
   const isFbTab = fb.isFacebookTab(currentTabUrl);
   const isTtTab = tiktok.isTikTokTab(currentTabUrl);
+  const isXTab = x.isXTab(currentTabUrl);
   const isYouTube = socialModules.some((module) =>
     typeof module.matchTab === 'function'
       ? module.matchTab(currentTabUrl)
@@ -1234,6 +1324,7 @@ async function load() {
   const currentTabCode = matchYtVideoCode(currentTabUrl)
     || (fb.matchVideoCode && fb.matchVideoCode(currentTabUrl))
     || (tiktok.matchVideoCode && tiktok.matchVideoCode(currentTabUrl))
+    || (x.matchVideoCode && x.matchVideoCode(currentTabUrl))
     || null;
 
   const rawList = (store[key] || []).sort((a, b) => {
@@ -1265,6 +1356,9 @@ async function load() {
   }
   if (typeof tiktok.filterAndDedupe === 'function') {
     filtered = tiktok.filterAndDedupe(filtered, isTtTab);
+  }
+  if (typeof x.filterAndDedupe === 'function') {
+    filtered = x.filterAndDedupe(filtered, isXTab);
   }
 
   allItems = filtered;
@@ -1465,6 +1559,7 @@ if (el.filters) {
     const chip = e.target.closest('.chip');
     if (!chip) return;
     kindFilter = chip.dataset.kind;
+    if (kindFilter === 'current') selectedHeroKey = null;
     el.filters.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === chip));
     render();
   });

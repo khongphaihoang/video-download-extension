@@ -200,6 +200,7 @@ body.light-theme .app-header {
 body.light-theme ::-webkit-scrollbar-thumb {
   background: rgba(0, 0, 0, 0.15);
 }
+
 body.light-theme ::-webkit-scrollbar-thumb:hover {
   background: rgba(0, 0, 0, 0.28);
 }
@@ -251,7 +252,9 @@ body.light-theme .skeleton-box {
 
 /* ---------------------------------------------------------------- Reset */
 
-*, *::before, *::after {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
@@ -277,13 +280,16 @@ body {
   width: 6px;
   height: 6px;
 }
+
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
 ::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.12);
   border-radius: 4px;
 }
+
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.22);
 }
@@ -469,8 +475,13 @@ body {
 }
 
 @keyframes shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
+  0% {
+    background-position: 200% 0;
+  }
+
+  100% {
+    background-position: -200% 0;
+  }
 }
 
 .skeleton-media-row {
@@ -544,8 +555,17 @@ body {
 }
 
 @keyframes pulse-dot {
-  0%, 100% { transform: scale(0.8); opacity: 0.5; }
-  50% { transform: scale(1.3); opacity: 1; }
+
+  0%,
+  100% {
+    transform: scale(0.8);
+    opacity: 0.5;
+  }
+
+  50% {
+    transform: scale(1.3);
+    opacity: 1;
+  }
 }
 
 /* ------------------------------------------------------------ Empty State */
@@ -607,10 +627,25 @@ body {
   color: var(--text-muted);
 }
 
-.platform-chip.yt { color: #f87171; }
-.platform-chip.fb { color: #60a5fa; }
-.platform-chip.tt { color: #2dd4bf; }
-.platform-chip.ig { color: #f472b6; }
+.platform-chip.yt {
+  color: #f87171;
+}
+
+.platform-chip.fb {
+  color: #60a5fa;
+}
+
+.platform-chip.tt {
+  color: #2dd4bf;
+}
+
+.platform-chip.ig {
+  color: #f472b6;
+}
+
+.platform-chip.x {
+  color: #f1f5f9;
+}
 
 .empty-btn {
   display: inline-flex;
@@ -759,11 +794,35 @@ body {
   letter-spacing: 0.3px;
 }
 
-.platform-tag.youtube { background: rgba(239, 68, 68, 0.15); color: #f87171; }
-.platform-tag.facebook { background: rgba(59, 130, 246, 0.15); color: #60a5fa; }
-.platform-tag.tiktok { background: rgba(45, 212, 191, 0.15); color: #2dd4bf; }
-.platform-tag.instagram { background: rgba(236, 72, 153, 0.15); color: #f472b6; }
-.platform-tag.generic { background: var(--bg-surface-elevated); color: var(--text-secondary); }
+.platform-tag.youtube {
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+}
+
+.platform-tag.facebook {
+  background: rgba(59, 130, 246, 0.15);
+  color: #60a5fa;
+}
+
+.platform-tag.tiktok {
+  background: rgba(45, 212, 191, 0.15);
+  color: #2dd4bf;
+}
+
+.platform-tag.instagram {
+  background: rgba(236, 72, 153, 0.15);
+  color: #f472b6;
+}
+
+.platform-tag.x {
+  background: rgba(241, 245, 249, 0.15);
+  color: #f8fafc;
+}
+
+.platform-tag.generic {
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+}
 
 .author-text {
   font-size: 11px;
@@ -1239,10 +1298,12 @@ body {
   background: var(--bg-surface-elevated);
   color: var(--text-muted);
 }
+
 .diag-badge-status.ok {
   color: var(--ok);
   background: var(--ok-tint);
 }
+
 .diag-badge-status.err {
   color: var(--err);
   background: var(--err-tint);
@@ -1322,8 +1383,14 @@ body {
   font-size: 10.5px;
   color: var(--text-muted);
 }
-.diag-badge-item b.ok { color: var(--ok); }
-.diag-badge-item b.err { color: var(--err); }
+
+.diag-badge-item b.ok {
+  color: var(--ok);
+}
+
+.diag-badge-item b.err {
+  color: var(--err);
+}
 
 .diag-content pre {
   margin: 0 0 8px;
@@ -1383,9 +1450,21 @@ body {
   font-size: 9px;
   flex-shrink: 0;
 }
-.diag-log-tag.accept { background: var(--ok-tint); color: var(--ok); }
-.diag-log-tag.reject { background: var(--err-tint); color: var(--err); }
-.diag-log-tag.system { background: var(--primary-tint); color: var(--primary); }
+
+.diag-log-tag.accept {
+  background: var(--ok-tint);
+  color: var(--ok);
+}
+
+.diag-log-tag.reject {
+  background: var(--err-tint);
+  color: var(--err);
+}
+
+.diag-log-tag.system {
+  background: var(--primary-tint);
+  color: var(--primary);
+}
 
 .diag-log-text {
   overflow: hidden;
@@ -1492,5 +1571,32 @@ body {
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.other-item {
+  cursor: pointer;
+  user-select: none;
+  position: relative;
+}
+
+.other-item.is-selected {
+  border-color: #3b82f6;
+  background: rgba(59, 130, 246, 0.12);
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.3);
+}
+
+.btn-mini.preview {
+  background: rgba(168, 85, 247, 0.15);
+  border-color: rgba(168, 85, 247, 0.4);
+  color: #c084fc;
+  font-weight: 600;
+}
+
+.btn-mini.preview:hover {
+  background: rgba(168, 85, 247, 0.28);
+  border-color: #c084fc;
+  color: #f3e8ff;
 }

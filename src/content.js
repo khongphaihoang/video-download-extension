@@ -628,7 +628,7 @@
         chrome.runtime.sendMessage({
           type: 'tab:url-changed',
           url: targetUrl,
-        }).catch(() => {});
+        }).catch(() => { });
       } catch { /* ignore */ }
 
       // Khi chuyển video trên trang single video (TikTok, Reels, Watch):

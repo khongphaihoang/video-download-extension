@@ -132,7 +132,7 @@ def build_format(height):
 def handle_download(msg):
     url = str(msg.get("url") or "")
     if not YT_URL_RE.match(url):
-        send_message({"type": "done", "ok": False, "error": "URL không phải YouTube"})
+        send_message({"type": "done", "ok": False, "error": "URL không được hỗ trợ"})
         return
 
     cmd = find_ytdlp_cmd()

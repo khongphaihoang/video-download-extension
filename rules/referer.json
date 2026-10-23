@@ -14,7 +14,12 @@
     },
     "condition": {
       "urlFilter": "||fbcdn.net",
-      "resourceTypes": ["media", "other", "object", "xmlhttprequest"]
+      "resourceTypes": [
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
     }
   },
   {
@@ -37,7 +42,14 @@
     },
     "condition": {
       "urlFilter": "||googlevideo.com",
-      "resourceTypes": ["main_frame", "sub_frame", "media", "other", "object", "xmlhttprequest"]
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
     }
   },
   {
@@ -60,7 +72,12 @@
     },
     "condition": {
       "urlFilter": "||cdninstagram.com",
-      "resourceTypes": ["media", "other", "object", "xmlhttprequest"]
+      "resourceTypes": [
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
     }
   },
   {
@@ -83,7 +100,12 @@
     },
     "condition": {
       "regexFilter": "^https?://instagram\\.[^/]*\\.fbcdn\\.net/.*",
-      "resourceTypes": ["media", "other", "object", "xmlhttprequest"]
+      "resourceTypes": [
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
     }
   },
   {
@@ -106,7 +128,14 @@
     },
     "condition": {
       "urlFilter": "||tiktokcdn.com",
-      "resourceTypes": ["main_frame", "sub_frame", "media", "other", "object", "xmlhttprequest"]
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
     }
   },
   {
@@ -129,7 +158,14 @@
     },
     "condition": {
       "urlFilter": "||tiktokcdn-us.com",
-      "resourceTypes": ["main_frame", "sub_frame", "media", "other", "object", "xmlhttprequest"]
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
     }
   },
   {
@@ -152,7 +188,14 @@
     },
     "condition": {
       "urlFilter": "||byteoversea.com",
-      "resourceTypes": ["main_frame", "sub_frame", "media", "other", "object", "xmlhttprequest"]
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
     }
   },
   {
@@ -175,7 +218,14 @@
     },
     "condition": {
       "urlFilter": "||ibytedtos.com",
-      "resourceTypes": ["main_frame", "sub_frame", "media", "other", "object", "xmlhttprequest"]
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
     }
   },
   {
@@ -198,7 +248,14 @@
     },
     "condition": {
       "regexFilter": "^https?://([^/]+\\.)?tiktok\\.com/(video/tos|video/mime|.*/mp4/|play/).*",
-      "resourceTypes": ["main_frame", "sub_frame", "media", "other", "object", "xmlhttprequest"]
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
     }
   },
   {
@@ -221,7 +278,14 @@
     },
     "condition": {
       "regexFilter": "^https?://(v[0-9]+[^/]*|webapp[^/]*)\\.tiktok\\.com/.*",
-      "resourceTypes": ["main_frame", "sub_frame", "media", "other", "object", "xmlhttprequest"]
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
     }
   },
   {
@@ -254,7 +318,9 @@
     },
     "condition": {
       "urlFilter": "||youtube.com/youtubei/v1/player*app=android*",
-      "resourceTypes": ["xmlhttprequest"]
+      "resourceTypes": [
+        "xmlhttprequest"
+      ]
     }
   },
   {
@@ -287,7 +353,37 @@
     },
     "condition": {
       "urlFilter": "||youtube.com/youtubei/v1/player*app=ios*",
-      "resourceTypes": ["xmlhttprequest"]
+      "resourceTypes": [
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 13,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://x.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://x.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||twimg.com",
+      "resourceTypes": [
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
     }
   }
 ]
