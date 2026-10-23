@@ -7,12 +7,6 @@
 
   window.__VG_INJECT_MODULES__ = window.__VG_INJECT_MODULES__ || {};
 
-  const base = window.__VG_SOCIAL_BASE__;
-  if (!base) {
-    console.warn('[VG:ytb] Thiếu src/social/base.js — kiểm tra manifest.json');
-    return;
-  }
-
   const YT_HOST_RE = /^(www\.|m\.)?youtube\.com$/i;
 
   function isYouTubePage() {
@@ -135,13 +129,96 @@
     lastYtEntry = entry;
   }
 
+  const resolvedIds = new Set();
+
+  async function resolveYtStream(videoId, log) {
+    if (!videoId || resolvedIds.has(videoId)) return;
+    resolvedIds.add(videoId);
+
+    try {
+      const endpoint = 'https://www.youtube.com/youtubei/v1/player?app=android&prettyPrint=false';
+      const clientVersion = '21.26.364';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-YouTube-Client-Name': '3',
+          'X-YouTube-Client-Version': clientVersion,
+        },
+        body: JSON.stringify({
+          videoId,
+          context: {
+            client: {
+              clientName: 'ANDROID',
+              clientVersion,
+              androidSdkVersion: 30,
+              osName: 'Android',
+              hl: 'en',
+              gl: 'US',
+            },
+          },
+        }),
+      });
+
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.playabilityStatus && data.playabilityStatus.status !== 'OK') return;
+
+      const title = (data.videoDetails && data.videoDetails.title) || currentYtTitle || '';
+      if (title && !currentYtTitle) currentYtTitle = title;
+
+      const formats = (data.streamingData && data.streamingData.formats) || [];
+      let best = null;
+      for (const fmt of formats) {
+        if (!fmt || !fmt.url) continue;
+        if (fmt.mimeType && fmt.mimeType.startsWith('audio/')) continue;
+        if (!best || (Number(fmt.height) || 0) > (Number(best.height) || 0)) {
+          best = fmt;
+        }
+      }
+
+      if (best) {
+        const quality = best.qualityLabel || (best.height ? `${best.height}p` : '480p');
+        const meta = {
+          label: 'YT ' + quality,
+          quality,
+          mimeType: best.mimeType || 'video/mp4',
+          width: best.width || 0,
+          height: best.height || 0,
+          contentLength: best.contentLength || '',
+          title,
+          videoId,
+          isAdaptive: false,
+          isAudio: false,
+          isCurrent: true,
+          resolved: true,
+        };
+
+        if (log) log.info(`🎯 [yt-android] Lấy thành công link tải trực tiếp (${quality}):`, best.url.slice(0, 90));
+        reportYt(best.url, 'yt-progressive', meta);
+
+        const entry = {
+          url: best.url,
+          via: 'yt-progressive',
+          meta,
+        };
+        ytMap.set(videoId, entry);
+        lastYtEntry = entry;
+      }
+    } catch (err) {
+      if (log) log.warn('Lỗi khi lấy luồng từ Innertube:', err);
+    }
+  }
+
   function reportYtCurrent() {
     const pageId = ytVideoIdFromUrl(location.href);
+    if (pageId) resolveYtStream(pageId, null);
     if (liveYtEntry && liveYtEntry.pageId === pageId) {
       reportYt(liveYtEntry.url, liveYtEntry.via, { ...liveYtEntry.meta, isCurrent: true });
       return true;
     }
     const id = currentYtVideoId();
+    if (id) resolveYtStream(id, null);
     let entry = id ? ytMap.get(id) : null;
     if (!entry && pageId) entry = lastYtEntry;
     if (!entry) return false;
@@ -158,8 +235,7 @@
     }, 250);
   }
 
-  function captureLiveMediaUrl(raw, ctx) {
-    const log = ctx && ctx.log;
+  function captureLiveMediaUrl(raw, log) {
     if (typeof raw !== 'string' || raw.length < 20) return;
     if (raw.indexOf('googlevideo.com/videoplayback') === -1) return;
     let u;
@@ -170,11 +246,12 @@
     }
     if (!/(^|\.)googlevideo\.com$/i.test(u.hostname)) return;
     if (!/\/videoplayback$/i.test(u.pathname)) return;
+    // Bỏ qua các gói chunk stream SABR nội bộ (application/vnd.yt-ump) không thể tải
     if (u.searchParams.has('sabr')) return;
 
-    // Giữ nguyên URL gốc (browser thực sự gọi) và chỉ normalize bản sao dùng
-    // để tải — nhờ vậy debug 403 (n-sig/PO token) không bị mất thông tin.
-    const observedUrl = raw;
+    const itag = u.searchParams.get('itag') || '';
+    if (!itag) return;
+
     for (const p of ['range', 'rn', 'rbuf', 'sq', 'alr']) u.searchParams.delete(p);
     const url = u.toString();
     if (liveYtSeen.has(url)) return;
@@ -183,12 +260,17 @@
     const mime = (u.searchParams.get('mime') || '').toLowerCase();
     const isAudio = mime.startsWith('audio/');
     const isVideoOnly = u.searchParams.has('aitags');
-    const itag = u.searchParams.get('itag') || '';
     const info = YT_ITAG[itag] || {};
     const via = isAudio || isVideoOnly ? 'yt-adaptive' : 'yt-progressive';
+
+    const isLiveBroadcast = u.searchParams.get('source') === 'yt_live_broadcast' ||
+      location.pathname.startsWith('/live/') ||
+      !!(window.ytInitialPlayerResponse && window.ytInitialPlayerResponse.videoDetails && window.ytInitialPlayerResponse.videoDetails.isLiveContent);
+
+    const quality = info.q || (info.h ? `${info.h}p` : '');
     const meta = {
-      label: 'YT ' + (info.q || (itag ? 'itag ' + itag : 'live')) + ' (live)',
-      quality: info.q || '',
+      label: 'YT ' + (quality || ('itag ' + itag)) + (isAudio ? ' (Audio)' : isVideoOnly ? ' (chỉ hình)' : ''),
+      quality: quality || (isAudio ? 'Audio' : ''),
       mimeType: mime || '',
       width: 0,
       height: info.h || 0,
@@ -196,10 +278,9 @@
       videoId: currentYtVideoId() || '',
       isAdaptive: via !== 'yt-progressive',
       isAudio,
-      isLive: true,
-      observedUrl,
+      isLive: isLiveBroadcast,
     };
-    if (log) log.info('🎯 [yt-live] Bắt được link player đang dùng:', url.slice(0, 90));
+    if (log) log.info('🎯 [yt-media] Bắt được link player đang dùng:', url.slice(0, 90));
     reportYt(url, via, meta);
 
     const rank = via === 'yt-progressive' ? 100000 + (info.h || 0) : isAudio ? -1 : info.h || 0;
@@ -207,7 +288,7 @@
       ? liveYtEntry.via === 'yt-progressive' ? 100000 + (liveYtEntry.meta.height || 0) : liveYtEntry.meta.isAudio ? -1 : liveYtEntry.meta.height || 0
       : -2;
     if (rank > oldRank) {
-      liveYtEntry = { url, observedUrl, via, meta, pageId: ytVideoIdFromUrl(location.href) };
+      liveYtEntry = { url, via, meta, pageId: ytVideoIdFromUrl(location.href) };
     }
   }
 
@@ -217,6 +298,10 @@
     const title = (playerResponse.videoDetails && playerResponse.videoDetails.title) || '';
     const videoId = (playerResponse.videoDetails && playerResponse.videoDetails.videoId) || '';
     currentYtTitle = title;
+
+    if (videoId) {
+      resolveYtStream(videoId, log);
+    }
 
     const formats = sd.formats || [];
     if (log) {
@@ -260,49 +345,39 @@
     reportYtCurrent();
   }
 
-  window.__VG_INJECT_MODULES__.ytb = base.defineInjectedModule({
+  window.__VG_INJECT_MODULES__.ytb = {
     name: 'ytb',
-    order: 10,
 
-    matchPage: isYouTubePage,
+    isPage: isYouTubePage,
 
-    /**
-     * googlevideo chỉ được nhận khi đến từ YT parser (via `yt-*`).
-     * Hook mạng chung không được phép đẩy URL googlevideo vào danh sách.
-     */
-    matchUrl(url, { host }) {
+    isCandidate(url, host, via) {
       if (!/(^|\.)googlevideo\.com$/i.test(host)) return null;
-      return { reject: 'googlevideo.com bỏ qua (chỉ nhận qua YT parser)' };
+      return typeof via === 'string' && via.startsWith('yt-')
+        ? { isVideo: true }
+        : { allow: false, reason: 'googlevideo.com chỉ nhận qua YouTube parser' };
     },
 
-    matchApi(url) {
+    isApiRequest(url) {
       return url && /\/youtubei\/v1\/player/i.test(url);
     },
 
-    onRequest(raw, ctx) {
-      captureLiveMediaUrl(raw, ctx);
+    onFetchRequest(raw, ctx) {
+      captureLiveMediaUrl(raw, ctx.log);
     },
 
-    onResponse(text, ctx) {
+    scanResponse(text, ctx) {
       try {
         const json = JSON.parse(text);
         extractYouTubeFormats(json, ctx.log);
       } catch { /* ignore */ }
     },
 
-    onVideoPlay() {
-      if (!isYouTubePage()) return false;
-      ensureYtCurrentReport();
-      return true;
-    },
-
-    /**
-     * YouTube phát qua MSE (video.src là blob:) nên request googlevideo mới là
-     * nguồn đáng tin — trước đây core hard-code điều này cho mọi trang ≠ Facebook.
-     */
-    isCurrentRequest() {
-      if (!isYouTubePage()) return null;
-      return true;
+    handleActivePlay(href, ctx) {
+      if (isYouTubePage()) {
+        ensureYtCurrentReport();
+        return true;
+      }
+      return false;
     },
 
     init(ctx) {
@@ -327,5 +402,5 @@
     captureLiveMediaUrl,
     extractYouTubeFormats,
     reportYt,
-  });
+  };
 })();

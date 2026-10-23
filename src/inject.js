@@ -1,29 +1,17 @@
 /**
- * src/inject.js — Core chạy trong MAIN world của trang.
+ * src/inject.js — Bộ điều phối chạy trong MAIN world của trang.
  *
- * Nhiệm vụ (KHÔNG chứa logic riêng của platform nào):
- *   - Hook fetch, XHR, video.src, video.play trong MAIN world.
- *   - Gọi interface chung của các social module đăng ký trong
- *     window.__VG_INJECT_MODULES__ (helper + default nằm ở src/social/base.js).
+ * Nhiệm vụ:
+ *   - Hook fetch, XHR, video src, video play trong MAIN world.
+ *   - Điều phối các module social (fb, ig, ytb...) đăng ký trong window.__VG_INJECT_MODULES__.
  *   - Chuyển tiếp candidate URL sang content script qua window.postMessage.
- *
- * Interface một social module (MAIN world):
- *   name, order, matchPage(), matchUrl(url, info), matchApi(url),
- *   onRequest(url, ctx), onResponse(body, ctx), onVideoPlay(videoEl, ctx),
- *   resolve(code, pageUrl, title, ctx), isCurrentRequest(url, ctx), init(ctx).
  */
 
 (() => {
   'use strict';
 
-  if (window.__videoGrabberInjected) return;   // chống cài hook trùng lặp
+  if (window.__videoGrabberInjected) return;
   window.__videoGrabberInjected = true;
-
-  const base = window.__VG_SOCIAL_BASE__;
-  if (!base) {
-    console.warn('[VG:Inject] Thiếu src/social/base.js — kiểm tra manifest.json');
-    return;
-  }
 
   const log = {
     info: (msg, ...args) =>
@@ -53,56 +41,109 @@
   // Thông báo cho content.js (ISOLATED world) biết inject.js đã chạy
   window.postMessage({ __videoGrabber: true, url: '', via: '__ping' }, '*');
 
-  // Các module social đã đăng ký (manifest nạp module trước file này)
-  const socialModules = Object.values(window.__VG_INJECT_MODULES__ || {});
+  const MEDIA_EXT_RE = /\.(mp4|m4v|m4s|webm|mkv|mov|avi|flv|m3u8|mpd|ts|f4v)(\?|#|$)/i;
 
-  // Chỉ module thuộc platform của trang hiện tại mới được gọi.
-  // Nhờ vậy các hook nặng (clone response, React Fiber, quét DOM...) không chạy
-  // trên những website không liên quan.
-  const activeModules = socialModules
-    .filter((m) => {
-      try { return !!m.matchPage(); } catch { return false; }
-    })
-    .sort((a, b) => (a.order || 50) - (b.order || 50));
+  const MEDIA_HOST_RE =
+    /(^|\.)(video[^.]*\.fbcdn\.net|scontent[^.]*\.fbcdn\.net|cdninstagram\.com|googlevideo\.com|video\.twimg\.com|vimeocdn\.com|tiktokcdn\.com|tiktokcdn-us\.com|byteoversea\.com|ibytedtos\.com|(v[0-9]+[^.]*|webapp[^.]*)\.tiktok\.com|akamaized\.net|cloudfront\.net|mux\.com|bunnycdn\.com|streamable\.com|dailymotion\.com|viddler\.com|jwplayer\.com|brightcove\.net|kaltura\.com)$/i;
 
-  const activeSet = new Set(activeModules);
+  const BAD_EXT_RE = /\.(jpe?g|png|gif|webp|avif|heic|svg|css|js|mjs|woff2?|ttf|ico|map|json)(\?|#|$)/i;
+  const MAX_SCAN_CHARS = 4 * 1024 * 1024;
 
-  /**
-   * Candidate có phải media không?
-   * Core chỉ tổng hợp phán quyết từ module (matchUrl) rồi áp heuristic chung.
-   */
+  // Lấy các module social đã đăng ký
+  const socialModules = window.__VG_INJECT_MODULES__ || {};
+  const activeModules = Object.values(socialModules).filter((module) => {
+    const matchPage = module.matchPage || module.isPage;
+    return typeof matchPage !== 'function' || matchPage.call(module);
+  });
+
+  const statusWaiters = new Map();
+  window.addEventListener('message', (event) => {
+    if (event.source !== window || !event.data || event.data.__videoGrabber !== true
+      || event.data.via !== 'status-response') return;
+    const resolve = statusWaiters.get(event.data.requestId);
+    if (!resolve) return;
+    statusWaiters.delete(event.data.requestId);
+    resolve(event.data.status || null);
+  });
+
+  window.__VG__ = {
+    status() {
+      const requestId = `status-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      return new Promise((resolve) => {
+        statusWaiters.set(requestId, resolve);
+        window.postMessage({ __videoGrabber: true, via: 'status-request', requestId }, '*');
+        setTimeout(() => {
+          if (!statusWaiters.has(requestId)) return;
+          statusWaiters.delete(requestId);
+          resolve({ ok: false, error: 'content script không phản hồi' });
+        }, 1200);
+      }).then((status) => {
+        console.log('[VideoGrabber] status', status);
+        return status;
+      });
+    },
+  };
+
+  // Duyệt cây JSON an toàn
+  function eachResponseObject(text, visit) {
+    const payload = text.trim().replace(/^for\s*\(;;\);?\s*/, '');
+    let roots;
+    try {
+      roots = [JSON.parse(payload)];
+    } catch {
+      roots = [];
+      for (const line of payload.split(/\r?\n/)) {
+        try { roots.push(JSON.parse(line.replace(/^for\s*\(;;\);?\s*/, ''))); }
+        catch { /* ignore */ }
+      }
+    }
+    const seen = new WeakSet();
+    const stack = roots;
+    while (stack.length) {
+      const node = stack.pop();
+      if (!node || typeof node !== 'object' || seen.has(node)) continue;
+      seen.add(node);
+      if (Array.isArray(node)) {
+        for (const value of node) stack.push(value);
+      } else {
+        visit(node);
+        for (const value of Object.values(node)) {
+          if (value && typeof value === 'object') stack.push(value);
+        }
+      }
+    }
+  }
+
   function isCandidate(url, via) {
     if (typeof url !== 'string' || url.length < 12) return false;
     if (!/^https?:\/\//i.test(url)) return false;
-    if (base.BAD_ASSET_RE.test(url)) return false;
+    if (BAD_EXT_RE.test(url)) return false;
+    if (/static[^.]*\.fbcdn\.net/i.test(url) || /\/btmanifest\//i.test(url) || /\/rsrc\.php\//i.test(url)) return false;
 
-    let host = '';
     try {
-      host = new URL(url).hostname;
+      const host = new URL(url).hostname;
+      if (/static[^.]*\.fbcdn\.net/i.test(host)) return false;
+
+      let acceptedByModule = false;
+      for (const module of Object.values(socialModules)) {
+        if (typeof module.isCandidate !== 'function') continue;
+        const result = module.isCandidate(url, host, via);
+        if (result && (result.allow === false || result.isStreamSegment)) return false;
+        if (result === true || (result && (result.allow === true || result.isVideo))) acceptedByModule = true;
+      }
+
+      const hasMediaExt = MEDIA_EXT_RE.test(url);
+      const isRecognizedPath = /\/(?:o1\/v\/|v\/t[0-9])/i.test(url)
+        || /\/(?:video\/tos|video\/mime|play)/i.test(url)
+        || /mime_type=video_mp4/i.test(url);
+
+      if (!hasMediaExt && !acceptedByModule && !isRecognizedPath) return false;
+
+      if (hasMediaExt) return true;
+      return acceptedByModule || (MEDIA_HOST_RE.test(host) && isRecognizedPath);
     } catch {
       return false;
     }
-
-    let isPlatformVideo = false;
-    let isStreamSegment = false;
-
-    // Mọi module đều có quyền VETO (vd googlevideo không đến từ YT parser);
-    // nhưng chỉ module của platform đang mở mới được "nhận diện" candidate.
-    for (const m of socialModules) {
-      let verdict = null;
-      try { verdict = m.matchUrl(url, { host, via }); } catch { verdict = null; }
-      if (!verdict) continue;
-      if (verdict.reject) return false;
-      if (!activeSet.has(m)) continue;
-      if (verdict.isVideo || verdict.allow) isPlatformVideo = true;
-      if (verdict.isStreamSegment) isStreamSegment = true;
-    }
-
-    if (/^scontent/i.test(host) && !base.MEDIA_EXT_RE.test(url)
-      && !isPlatformVideo && !isStreamSegment) return false;
-
-    if (base.MEDIA_EXT_RE.test(url)) return true;
-    return base.MEDIA_HOST_RE.test(host);
   }
 
   let lastActiveVideoTime = 0;
@@ -110,30 +151,28 @@
 
   function report(url, via, meta) {
     try {
-      // Cho module quan sát request gốc (YouTube bắt link videoplayback ở đây).
-      // Hook này rẻ và tự kiểm tra URL, nên vẫn gọi cả khi module không active.
-      for (const m of socialModules) {
-        try { m.onRequest(url, moduleContext); } catch { /* ignore */ }
+      for (const module of activeModules) {
+        const onRequest = module.onRequest || module.onFetchRequest;
+        if (typeof onRequest === 'function') onRequest.call(module, url, { log, report });
       }
 
       if (!isCandidate(url, via)) return;
 
-      if (via === 'fetch' || via === 'xhr') {
-        if (Date.now() - lastActiveVideoTime < 3500) {
-          // Module quyết định request này có phải media đang phát không
-          // (Facebook chỉ tính byte-range; platform khác mặc định có).
-          let verdict = null;
-          for (const m of activeModules) {
-            let v = null;
-            try { v = m.isCurrentRequest(url, moduleContext); } catch { v = null; }
-            if (v !== null && v !== undefined) { verdict = !!v; break; }
-          }
-          if (verdict !== false) {
-            meta = meta || {};
-            meta.isCurrent = true;
-            meta.label = 'Đang phát';
-          }
+      for (const module of activeModules) {
+        if (typeof module.decorateCandidate === 'function') {
+          meta = module.decorateCandidate(url, via, meta);
         }
+      }
+
+      let canMarkCurrent = true;
+      for (const module of activeModules) {
+        if (typeof module.isCurrentRequest === 'function'
+          && !module.isCurrentRequest(url, via, lastActiveVideoTime)) canMarkCurrent = false;
+      }
+      if ((via === 'fetch' || via === 'xhr') && Date.now() - lastActiveVideoTime < 3500 && canMarkCurrent) {
+        meta = meta || {};
+        meta.isCurrent = true;
+        meta.label = 'Đang phát';
       }
 
       log.info(`🎯 [${via}] Bắt được candidate URL:`, url.slice(0, 90));
@@ -145,8 +184,7 @@
   const moduleContext = {
     log,
     report,
-    base,
-    activeModules,
+    eachResponseObject,
   };
 
   function handleActiveVideoPlay(videoEl) {
@@ -154,75 +192,67 @@
     lastActiveVideoTime = Date.now();
     lastActiveVideoEl = videoEl;
 
-    // 1. <video> có src http thật (không phải blob:) → báo luôn.
-    //    via giữ nguyên tên 'react-fiber' để tương thích dữ liệu/khớp source cũ.
-    const directSrc = base.directMediaSrc(videoEl);
-    if (directSrc) {
-      report(directSrc, 'react-fiber', { isCurrent: true, label: 'Đang phát' });
-      return;
+    const isSingleVideoUrl = /(?:\/reel\/|\/reels\/|\/watch|\/videos\/|\/video\/|\/v\/|\/photo\/)/i.test(location.pathname)
+      || /[?&]v=[0-9]+/i.test(location.search);
+
+    let href = location.href;
+    if (!isSingleVideoUrl) {
+      const container =
+        videoEl.closest('article, [role="dialog"], [data-e2e="recommend-list-item-container"], div[role="feed"] > div') ||
+        videoEl.parentElement;
+      const link = container
+        ? container.querySelector('a[href*="/reel/"], a[href*="/reels/"], a[href*="/p/"], a[href*="/videos/"], a[href*="/video/"]')
+        : null;
+      if (link && link.href) href = link.href;
     }
 
-    // 2. Giao cho từng platform tự xử lý (React Fiber, postMap, player state...).
-    //    Module trả true nghĩa là đã xử lý xong, không xét module tiếp theo.
-    for (const m of activeModules) {
-      try {
-        if (m.onVideoPlay(videoEl, moduleContext)) return;
-      } catch { /* ignore */ }
+    const ctx = { ...moduleContext, videoEl, pageUrl: href };
+    for (const module of activeModules) {
+      if (typeof module.onVideoPlay === 'function' && module.onVideoPlay(videoEl, ctx)) return;
+      if (typeof module.handleActivePlay === 'function' && module.handleActivePlay(href, ctx)) return;
     }
-  }
-
-  // -------------------------------------------------- đọc response có kiểm soát
-  // Chỉ đọc body khi: đúng API endpoint của platform + content-type phù hợp +
-  // kích thước chấp nhận được (tránh clone/parse mọi response lớn).
-  const MAX_SCAN_CHARS = 4 * 1024 * 1024;
-  const SCANNABLE_TYPE_RE = /json|text|javascript/i;
-
-  function apiModulesFor(url) {
-    const matched = [];
-    for (const m of activeModules) {
-      let hit = false;
-      try { hit = !!m.matchApi(url); } catch { hit = false; }
-      if (hit) matched.push(m);
-    }
-    return matched;
-  }
-
-  function scanResponseBody(modules, response) {
-    try {
-      const contentType = (response.headers.get('content-type') || '').toLowerCase();
-      if (contentType && !SCANNABLE_TYPE_RE.test(contentType)) return;
-
-      const length = Number(response.headers.get('content-length') || 0);
-      if (Number.isFinite(length) && length > MAX_SCAN_CHARS) return;
-
-      response.clone().text().then((body) => {
-        if (!body || body.length > MAX_SCAN_CHARS) return;
-        for (const m of modules) {
-          try { m.onResponse(body, moduleContext); } catch { /* ignore */ }
-        }
-      }).catch(() => { });
-    } catch { /* ignore */ }
   }
 
   // ------------------------------------------------------------ hook fetch
   const nativeFetch = window.fetch;
   if (typeof nativeFetch === 'function') {
-    window.fetch = function (input) {
-      let reqUrl = null;
+    window.fetch = function (input, init) {
       try {
-        if (typeof input === 'string') reqUrl = input;
-        else if (input && typeof input.url === 'string') reqUrl = input.url;
+        let url = null;
+        if (typeof input === 'string') url = input;
+        else if (input && typeof input.url === 'string') url = input.url;
+        if (url) report(url, 'fetch');
       } catch { /* ignore */ }
-
-      if (reqUrl) report(reqUrl, 'fetch');
 
       const promise = nativeFetch.apply(this, arguments);
 
       try {
+        let reqUrl = null;
+        if (typeof input === 'string') reqUrl = input;
+        else if (input && typeof input.url === 'string') reqUrl = input.url;
+
         if (reqUrl) {
-          const matchedModules = apiModulesFor(reqUrl);
+          const matchedModules = activeModules.filter(
+            (m) => typeof m.isApiRequest === 'function' && m.isApiRequest(reqUrl)
+          );
+
           if (matchedModules.length > 0) {
-            promise.then((response) => scanResponseBody(matchedModules, response)).catch(() => { });
+            promise.then((response) => {
+              try {
+                const contentType = response.headers.get('content-type') || '';
+                if (!/(?:json|javascript|text\/plain|text\/html)/i.test(contentType)) return;
+                const cloned = response.clone();
+                cloned.text().then((body) => {
+                  if (body.length > MAX_SCAN_CHARS) return;
+                  for (const m of matchedModules) {
+                    if (typeof m.scanResponse === 'function') {
+                      try { m.scanResponse(body, moduleContext); }
+                      catch { /* ignore */ }
+                    }
+                  }
+                }).catch(() => { });
+              } catch { /* ignore */ }
+            }).catch(() => { });
           }
         }
       } catch { /* ignore */ }
@@ -235,26 +265,27 @@
   const nativeOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (method, url) {
     try {
-      if (url) {
-        const urlStr = String(url);
-        report(urlStr, 'xhr');
-        this.__vgMatchedModules = apiModulesFor(urlStr);
-      }
+      if (url) report(String(url), 'xhr');
+      const urlStr = String(url);
+      this.__vgMatchedModules = activeModules.filter(
+        (m) => typeof m.isApiRequest === 'function' && m.isApiRequest(urlStr)
+      );
     } catch { /* ignore */ }
     return nativeOpen.apply(this, arguments);
   };
 
   const nativeSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function () {
-    const modules = this.__vgMatchedModules;
-    if (Array.isArray(modules) && modules.length > 0) {
+    if (Array.isArray(this.__vgMatchedModules) && this.__vgMatchedModules.length > 0) {
+      const modules = this.__vgMatchedModules;
       this.addEventListener('load', function () {
         try {
-          if (this.responseType === '' || this.responseType === 'text') {
-            const body = this.responseText;
-            if (body && body.length <= MAX_SCAN_CHARS) {
-              for (const m of modules) {
-                try { m.onResponse(body, moduleContext); } catch { /* ignore */ }
+          if ((this.responseType === '' || this.responseType === 'text')
+            && typeof this.responseText === 'string' && this.responseText.length <= MAX_SCAN_CHARS) {
+            for (const m of modules) {
+              if (typeof m.scanResponse === 'function') {
+                try { m.scanResponse(this.responseText, moduleContext); }
+                catch { /* ignore */ }
               }
             }
           }
@@ -292,12 +323,12 @@
   const nativePlay = HTMLMediaElement.prototype.play;
   if (typeof nativePlay === 'function') {
     HTMLMediaElement.prototype.play = function () {
-      try {
-        if (this.tagName === 'VIDEO') {
-          handleActiveVideoPlay(this);
-        }
-      } catch { /* ignore */ }
-      return nativePlay.apply(this, arguments);
+      if (this.tagName === 'VIDEO') {
+        try { handleActiveVideoPlay(this); }
+        catch { /* ignore */ }
+      }
+      const result = nativePlay.apply(this, arguments);
+      return result;
     };
   }
 
@@ -308,11 +339,12 @@
 
     let resolved = false;
     for (const m of activeModules) {
-      let ok = false;
-      try { ok = !!m.resolve(code, pageUrl, title, moduleContext); } catch { ok = false; }
-      if (ok) {
-        resolved = true;
-        break;
+      const resolver = m.resolve || m.resolveVideo;
+      if (typeof resolver === 'function') {
+        if (resolver.call(m, code, pageUrl, title, { ...moduleContext, pageUrl })) {
+          resolved = true;
+          break;
+        }
       }
     }
 
@@ -327,8 +359,55 @@
     }
   });
 
-  // Khởi tạo các module của platform đang mở
+  // Lắng nghe thay đổi URL khi cuộn Reels / chuyển video SPA (pushState, replaceState, popstate)
+  function onUrlChange() {
+    try {
+      window.postMessage({
+        __videoGrabber: true,
+        via: 'url-change',
+        url: location.href,
+      }, '*');
+    } catch { /* ignore */ }
+
+    for (const m of activeModules) {
+      if (typeof m.onUrlChange === 'function') {
+        try { m.onUrlChange(location.href, moduleContext); }
+        catch { /* ignore */ }
+      }
+    }
+
+    setTimeout(() => {
+      const activeVideo =
+        document.querySelector('video:not([paused])') ||
+        lastActiveVideoEl ||
+        document.querySelector('video');
+      if (activeVideo) {
+        handleActiveVideoPlay(activeVideo);
+      }
+    }, 120);
+  }
+
+  const origPushState = history.pushState;
+  history.pushState = function () {
+    const ret = origPushState.apply(this, arguments);
+    try { onUrlChange(); } catch { /* ignore */ }
+    return ret;
+  };
+
+  const origReplaceState = history.replaceState;
+  history.replaceState = function () {
+    const ret = origReplaceState.apply(this, arguments);
+    try { onUrlChange(); } catch { /* ignore */ }
+    return ret;
+  };
+
+  window.addEventListener('popstate', onUrlChange);
+
+  // Khởi tạo các module
   for (const m of activeModules) {
-    try { m.init(moduleContext); } catch { /* ignore */ }
+    if (typeof m.init === 'function') {
+      try { m.init(moduleContext); }
+      catch { /* ignore */ }
+    }
   }
 })();

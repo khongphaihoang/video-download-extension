@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Video Grabber",
-  "version": "0.4.3",
-  "description": "Bắt mọi link video từ trang web đang mở, kể cả video trong group private trên Facebook.",
+  "version": "0.3.33",
+  "description": "Bắt mọi link video từ trang web đang mở.",
   "permissions": [
     "activeTab",
     "scripting",
     "downloads",
     "storage",
     "declarativeNetRequest",
+    "nativeMessaging",
     "tabs"
   ],
   "host_permissions": [
@@ -28,10 +29,11 @@
         "<all_urls>"
       ],
       "js": [
-        "src/social/base.js",
         "src/social/fb/inject.js",
         "src/social/ig/inject.js",
         "src/social/ytb/inject.js",
+        "src/social/tiktok/inject.js",
+        "src/social/x/inject.js",
         "src/inject.js"
       ],
       "run_at": "document_start",
@@ -44,11 +46,12 @@
         "<all_urls>"
       ],
       "js": [
-        "src/social/base.js",
         "src/media/engine.js",
         "src/social/fb/content.js",
         "src/social/ig/content.js",
         "src/social/ytb/content.js",
+        "src/social/tiktok/content.js",
+        "src/social/x/content.js",
         "src/content.js"
       ],
       "run_at": "document_start",

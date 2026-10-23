@@ -1,94 +1,76 @@
 /**
- * src/social/ig/popup.js — Logic hiển thị & định dạng Instagram + Threads trong Popup.
- *
- * Threads là app của Meta nên dùng chung module này; chỉ khác host và dạng URL bài viết.
+ * src/social/ig/popup.js — Logic hiển thị và định dạng Instagram trong Popup.
  */
 
-function hostOf(url) {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return '';
-  }
-}
-
-function isThreadsUrl(url) {
-  return /(^|\.)(threads\.com|threads\.net)$/i.test(hostOf(url));
-}
-
-export function matchTab(tabUrl) {
-  return /(^|\.)(instagram\.com|threads\.com|threads\.net)$/i.test(hostOf(tabUrl));
-}
-
-/**
- * `metaPage` = tab hiện tại là một trang Meta khác (Facebook) → không dùng heuristic
- * "URL chứa /o1/v/t16/" vì Facebook cũng phục vụ media qua đúng đường dẫn đó.
- */
-export function isInstagramItem(item, metaPage = false) {
+export function isInstagramItem(item, facebookPage = false) {
+  if (!item) return false;
   const host = item.host || '';
   const pageUrl = item.pageUrl || '';
   const url = item.url || '';
+  const sources = Array.isArray(item.sources) ? item.sources.join(' ') : (item.source || '');
+  const label = item.label || '';
 
   return (
     host.includes('instagram') ||
     pageUrl.includes('instagram.com') ||
-    isThreadsUrl(pageUrl) ||
-    (item.label && item.label.includes('Instagram')) ||
-    (!metaPage && (url.includes('/o1/v/t16/') || url.includes('/v/t50.')))
+    label.includes('Instagram') ||
+    sources.includes('ig') ||
+    (!facebookPage && (
+      url.includes('/o1/v/t16/') ||
+      url.includes('/v/t50.') ||
+      url.includes('/v/t64.') ||
+      url.includes('/o1/v/t24/') ||
+      url.includes('/o1/v/t72/') ||
+      url.includes('cdninstagram.com')
+    ))
   );
 }
 
-export function parseItemInfo(item, ctx) {
-  const tabUrl = (ctx && ctx.tabUrl) || '';
-  if (!isInstagramItem(item, matchTab(tabUrl))) return null;
+export function matchVideoCode(url) {
+  if (!url) return null;
+  const match = url.match(/instagram\.com\/(?:reel|reels|p)\/([A-Za-z0-9_-]+)/i)
+    || url.match(/\/(?:reel|reels|p)\/([A-Za-z0-9_-]+)/i);
+  return match ? match[1] : null;
+}
+
+export function parseItemInfo(item, facebookPage = false) {
+  if (!isInstagramItem(item, facebookPage)) return null;
 
   const pageUrl = item.pageUrl || '';
-  const onThreads = isThreadsUrl(pageUrl) || isThreadsUrl(tabUrl);
-
-  let shortcode = '';
-  const matchReel = pageUrl.match(/(?:reel|reels|p)\/([A-Za-z0-9_-]+)/i)
-    || pageUrl.match(/\/@[^/]+\/post\/([A-Za-z0-9_-]+)/i)
-    || pageUrl.match(/\/t\/([A-Za-z0-9_-]+)/i);
-  if (matchReel) {
-    shortcode = matchReel[1];
+  let shortcode = item.code || '';
+  if (!shortcode) {
+    const match = matchVideoCode(pageUrl);
+    if (match) shortcode = match;
   }
 
-  let title = onThreads ? 'Threads Video' : 'Instagram Video';
-  if (item.pageTitle) {
+  let title = item.title || null;
+  let author = item.author || null;
+
+  if (item.pageTitle && !title) {
     const igTitleMatch = item.pageTitle.match(/^(.+?)\s+on Instagram:\s*["“](.+?)["”]?$/i);
     if (igTitleMatch) {
+      if (!author) author = igTitleMatch[1];
       title = `${igTitleMatch[1]}: ${igTitleMatch[2]}`;
     } else {
       title = item.pageTitle.replace(/\s*•\s*Instagram.*$/i, '').trim();
     }
-  } else if (shortcode) {
-    title = onThreads ? `Threads post [${shortcode}]` : `Instagram Reel [${shortcode}]`;
+  }
+
+  if (!title && shortcode) {
+    title = `Instagram Reel [${shortcode}]`;
+  }
+  if (!title) {
+    title = 'Instagram Video';
   }
 
   return {
     matched: true,
-    // Giữ 'instagram' để popup dùng đúng icon/màu CSS đã có; nhãn hiển thị mới là Threads
     platform: 'instagram',
-    platformName: onThreads ? 'Threads' : 'Instagram',
-    isThreads: onThreads,
+    platformName: 'Instagram',
     title,
-    quality: 'HD MP4',
+    quality: item.quality || null,
     shortcode,
+    thumbnail: item.poster || item.thumbnail || null,
+    author: author || 'Instagram',
   };
-}
-
-/** Tên file ưu tiên: theo code bài viết (Instagram Reel / Threads post). */
-export function formatFilename(item, info) {
-  if (info && info.shortcode) {
-    return `${info.isThreads ? 'threads' : 'instagram'}_${info.shortcode}.mp4`;
-  }
-  return null;
-}
-
-/** Fallback cuối: item Instagram/Threads không đọc được tên từ URL. */
-export function fallbackFilename(item, info) {
-  if (info && info.platform === 'instagram') {
-    return info.isThreads ? 'threads_video.mp4' : 'instagram_video.mp4';
-  }
-  return null;
 }

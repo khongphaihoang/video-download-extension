@@ -5,80 +5,16 @@
  *   - Gom item do content script gửi lên, lưu theo tabId trong storage.session.
  *   - Xoá dữ liệu khi tab điều hướng sang trang khác.
  *   - Thực hiện tải file qua chrome.downloads.
- *
- * Background không biết chi tiết từng platform: mọi khác biệt nằm trong
- * src/social/<platform>/background.js và được gọi qua registry bên dưới.
+ *   - Sử dụng các module social (fb, ig, ytb) để xử lý logic đặc thù từng nền tảng.
  */
 
 import * as fb from './social/fb/background.js';
 import * as ig from './social/ig/background.js';
 import * as ytb from './social/ytb/background.js';
+import * as tiktok from './social/tiktok/background.js';
+import * as x from './social/x/background.js';
 
-/**
- * Registry social module phía background.
- * Thêm platform mới (vd TikTok) = tạo src/social/tiktok/background.js,
- * thêm 1 import + 1 dòng ở đây, khai báo file trong manifest.json.
- *
- * Interface (không bắt buộc đủ):
- *   mediaKey(item) | null, ignoreItem(item) -> bool,
- *   updateItem(existing, item, key) -> bool,
- *   formatFilename(url, index, meta) | null,
- *   probeDownload(tabId, url, ctx) | null.
- */
-const SOCIAL_MODULES = [ytb, ig, fb];
-
-// Thứ tự file phải khớp manifest.json — dùng để inject lại khi tab cũ còn giữ
-// script đã chết (extension vừa được reload).
-const MAIN_WORLD_FILES = [
-  'src/social/base.js',
-  'src/social/fb/inject.js',
-  'src/social/ig/inject.js',
-  'src/social/ytb/inject.js',
-  'src/inject.js',
-];
-
-const ISOLATED_WORLD_FILES = [
-  'src/social/base.js',
-  'src/media/engine.js',
-  'src/social/fb/content.js',
-  'src/social/ig/content.js',
-  'src/social/ytb/content.js',
-  'src/content.js',
-];
-
-/**
- * Inject lại content script vào tab đang mở.
- *
- * Cần thiết khi extension vừa được reload: tab đang mở vẫn giữ instance script cũ
- * (chrome.runtime đã chết) nên popup thấy "content script không phản hồi" và trước
- * đây bắt người dùng phải F5. Guard trong từng file (__videoGrabberContentLoaded /
- * __videoGrabberInjected) đảm bảo frame đã có script thì không cài hook trùng.
- */
-async function ensureContentScripts(tabId) {
-  const result = { main: 'ok', isolated: 'ok' };
-
-  try {
-    await chrome.scripting.executeScript({
-      target: { tabId, allFrames: true },
-      files: MAIN_WORLD_FILES,
-      world: 'MAIN',
-    });
-  } catch (err) {
-    result.main = String((err && err.message) || err);
-  }
-
-  try {
-    await chrome.scripting.executeScript({
-      target: { tabId, allFrames: true },
-      files: ISOLATED_WORLD_FILES,
-    });
-  } catch (err) {
-    result.isolated = String((err && err.message) || err);
-  }
-
-  log.info(`[Tab ${tabId}] Inject lại script:`, result);
-  return result;
-}
+const socialModules = [ytb, ig, fb, tiktok, x];
 
 // Logger tiện ích cho background script
 const log = {
@@ -122,10 +58,10 @@ async function writeItems(tabId, list) {
 }
 
 function getItemKey(item) {
-  for (const m of SOCIAL_MODULES) {
-    if (typeof m.mediaKey !== 'function') continue;
-    const key = m.mediaKey(item);
-    if (key) return key;
+  for (const module of socialModules) {
+    if (typeof module.mediaKey !== 'function') continue;
+    const key = module.mediaKey(item);
+    if (key && key !== item.url) return key;
   }
   return item.url;
 }
@@ -138,16 +74,17 @@ async function addItems(tabId, incoming) {
   for (const item of incoming) {
     if (!item || !item.url) continue;
 
-    // Platform tự loại item không phải file hoàn chỉnh (vd byte-range segment của Facebook)
-    if (SOCIAL_MODULES.some((m) => typeof m.ignoreItem === 'function' && m.ignoreItem(item))) continue;
+    if (socialModules.some((module) => typeof module.ignoreItem === 'function' && module.ignoreItem(item))) continue;
 
     const key = getItemKey(item);
     const existing = byKey.get(key);
     if (existing) {
-      for (const m of SOCIAL_MODULES) {
-        if (typeof m.updateItem === 'function' && m.updateItem(existing, item, key)) {
-          changed = true;
-        }
+      let updated = false;
+      for (const module of socialModules) {
+        if (typeof module.updateItem === 'function' && module.updateItem(existing, item, key)) updated = true;
+      }
+      if (updated) {
+        changed = true;
       }
       if (Array.isArray(item.sources)) {
         existing.sources = [...new Set([...(existing.sources || []), ...item.sources])];
@@ -186,18 +123,16 @@ function updateBadge(tabId, count) {
 
 // --------------------------------------------------------------- tải file
 
-/** Rút tên file an toàn từ URL. Platform tự đề xuất trước, sau đó mới fallback. */
+/** Rút tên file an toàn từ URL. Sử dụng social modules tương ứng. */
 function filenameFor(url, index, meta) {
   let base = null;
-
-  // 1. Tên file do platform quyết định (YouTube theo tiêu đề, Instagram theo shortcode...)
-  for (const m of SOCIAL_MODULES) {
-    if (typeof m.formatFilename !== 'function') continue;
-    base = m.formatFilename(url, index, meta);
+  for (const module of socialModules) {
+    if (typeof module.formatFilename !== 'function') continue;
+    base = module.formatFilename(url, index, meta);
     if (base) break;
   }
 
-  // 2. Fallback URL thông thường
+  // 3. Fallback URL thông thường
   if (!base) {
     base = 'video';
     try {
@@ -228,13 +163,21 @@ async function downloadOne(item, index, total, tabId) {
   const meta = typeof item === 'object' ? item : null;
   const filename = filenameFor(url, total > 1 ? index : null, meta);
 
-  // Platform có thể probe trước khi tải (YouTube trả 403 → tránh lưu file .txt rác)
-  for (const m of SOCIAL_MODULES) {
-    if (typeof m.probeDownload !== 'function') continue;
-    const probeCheck = await m.probeDownload(tabId, url, { probeMediaUrl, log });
-    if (probeCheck && !probeCheck.shouldDownload) {
-      return { ok: false, url, error: probeCheck.error };
-    }
+  // Cho phép module xử lý download đặc thù (VD: YouTube, TikTok) trước
+  for (const module of socialModules) {
+    if (typeof module.handleDownload !== 'function') continue;
+    const handled = await module.handleDownload(item, filename, tabId, log);
+    if (handled) return handled;
+  }
+
+  let probeCheck = { shouldDownload: true };
+  for (const module of socialModules) {
+    if (typeof module.probeDownload !== 'function') continue;
+    probeCheck = await module.probeDownload(tabId, url, probeMediaUrl, log);
+    if (probeCheck && probeCheck.shouldDownload === false) break;
+  }
+  if (!probeCheck.shouldDownload) {
+    return { ok: false, url, error: probeCheck.error };
   }
 
   try {
@@ -249,9 +192,75 @@ async function downloadOne(item, index, total, tabId) {
     return { ok: true, id, url };
   } catch (err) {
     const errorMsg = String((err && err.message) || err);
-    log.err(`Tải thất bại (${filename}): ${errorMsg}`, url);
+    log.warn(`chrome.downloads thất bại (${filename}): ${errorMsg}. Thử fallback tải qua tab...`, url);
+
+    if (tabId != null) {
+      try {
+        const fallbackRes = await chrome.tabs.sendMessage(tabId, {
+          type: 'content:download-blob',
+          url,
+          filename,
+        });
+        if (fallbackRes && fallbackRes.ok) {
+          log.info(`Tải fallback thành công qua tab cho: ${filename}`);
+          return { ok: true, id: 'tab-blob', url };
+        }
+      } catch (fbErr) {
+        log.err(`Tải fallback qua tab cũng thất bại:`, fbErr);
+      }
+    }
+
     return { ok: false, url, error: errorMsg };
   }
+}
+
+// ------------------------------------------------- YouTube HQ qua yt-dlp (native)
+const NATIVE_HOST = 'com.videograbber.ytdlp';
+
+function nativeErrorMessage(err) {
+  const m = String((err && err.message) || err || '');
+  if (/not found|forbidden|Specified native messaging host/i.test(m)) {
+    return 'Chưa cài native host. Chạy native-host\\install.ps1 -ExtensionId ' + chrome.runtime.id;
+  }
+  return m || 'Lỗi native host';
+}
+
+async function hqPing() {
+  try {
+    const res = await chrome.runtime.sendNativeMessage(NATIVE_HOST, { action: 'ping' });
+    return { ok: true, ...res };
+  } catch (err) {
+    return { ok: false, error: nativeErrorMessage(err) };
+  }
+}
+
+/** Tải YouTube chất lượng cao: yt-dlp tải hình+tiếng rồi ffmpeg ghép. Tiến độ gửi về popup. */
+function hqDownload(url, height) {
+  return new Promise((resolve) => {
+    let port;
+    try {
+      port = chrome.runtime.connectNative(NATIVE_HOST);
+    } catch (err) {
+      resolve({ ok: false, error: nativeErrorMessage(err) });
+      return;
+    }
+    let settled = false;
+    port.onMessage.addListener((m) => {
+      if (m && m.type === 'progress') {
+        chrome.runtime.sendMessage({ type: 'hq:progress', url, ...m }).catch(() => { });
+      } else if (m && m.type === 'done') {
+        settled = true;
+        resolve(m);
+        port.disconnect();
+      }
+    });
+    port.onDisconnect.addListener(() => {
+      if (settled) return;
+      const le = chrome.runtime.lastError;
+      resolve({ ok: false, error: nativeErrorMessage(le && le.message) });
+    });
+    port.postMessage({ action: 'download', url, height: height || null });
+  });
 }
 
 // ------------------------------------------------------------ message bus
@@ -269,6 +278,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === 'popup:hq-ping') {
+    hqPing().then(sendResponse);
+    return true;
+  }
+
+  if (msg.type === 'popup:hq-download') {
+    log.info(`Tải YouTube HQ (${msg.height || 'best'}p):`, msg.url);
+    hqDownload(msg.url, msg.height).then(sendResponse);
+    return true;
+  }
+
   if (msg.type === 'popup:list') {
     const id = msg.tabId;
     readItems(id).then((list) => sendResponse({ ok: true, items: list, count: list.length }));
@@ -277,23 +297,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === 'popup:clear') {
     log.info(`Xoá danh sách tab ${msg.tabId}`);
+    chrome.tabs.sendMessage(msg.tabId, { type: 'content:clear' }).catch(() => { });
     chrome.storage.session.remove(keyFor(msg.tabId)).then(() => {
       updateBadge(msg.tabId, 0);
       sendResponse({ ok: true });
     });
-    return true;
-  }
-
-  if (msg.type === 'popup:reinject') {
-    const id = msg.tabId != null ? msg.tabId : tabId;
-    if (id == null) {
-      sendResponse({ ok: false, error: 'Không xác định được tab' });
-      return true;
-    }
-    ensureContentScripts(id).then(
-      (result) => sendResponse({ ok: true, ...result }),
-      (err) => sendResponse({ ok: false, error: String(err) })
-    );
     return true;
   }
 
@@ -333,13 +341,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 // --------------------------------------------- dọn dữ liệu khi điều hướng
+const tabOrigins = new Map();
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.url || changeInfo.status === 'loading') {
-    chrome.storage.session.remove(keyFor(tabId)).then(() => updateBadge(tabId, 0));
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  // Chỉ dọn dữ liệu nếu tab chuyển hẳn sang website / origin khác (ví dụ: từ tiktok.com sang google.com)
+  if (changeInfo.url) {
+    try {
+      const newOrigin = new URL(changeInfo.url).origin;
+      const oldOrigin = tabOrigins.get(tabId);
+      if (oldOrigin && oldOrigin !== newOrigin) {
+        log.info(`[Tab ${tabId}] Chuyển origin từ ${oldOrigin} sang ${newOrigin} -> dọn storage`);
+        chrome.storage.session.remove(keyFor(tabId)).then(() => updateBadge(tabId, 0));
+      }
+      tabOrigins.set(tabId, newOrigin);
+    } catch { /* ignore */ }
+  } else if (changeInfo.status === 'loading' && tab && tab.url) {
+    try {
+      tabOrigins.set(tabId, new URL(tab.url).origin);
+    } catch { /* ignore */ }
   }
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  tabOrigins.delete(tabId);
   chrome.storage.session.remove(keyFor(tabId));
 });
