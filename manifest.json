@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Video Grabber",
-  "version": "0.3.33",
+  "version": "0.4.0",
   "description": "Bắt mọi link video từ trang web đang mở.",
   "permissions": [
     "activeTab",
@@ -34,6 +34,11 @@
         "src/social/ytb/inject.js",
         "src/social/tiktok/inject.js",
         "src/social/x/inject.js",
+        "src/social/reddit/inject.js",
+        "src/social/pinterest/inject.js",
+        "src/social/vimeo/inject.js",
+        "src/social/dailymotion/inject.js",
+        "src/social/bilibili/inject.js",
         "src/inject.js"
       ],
       "run_at": "document_start",
@@ -52,6 +57,11 @@
         "src/social/ytb/content.js",
         "src/social/tiktok/content.js",
         "src/social/x/content.js",
+        "src/social/reddit/content.js",
+        "src/social/pinterest/content.js",
+        "src/social/vimeo/content.js",
+        "src/social/dailymotion/content.js",
+        "src/social/bilibili/content.js",
         "src/content.js"
       ],
       "run_at": "document_start",

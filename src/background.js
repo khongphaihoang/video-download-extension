@@ -14,7 +14,13 @@ import * as ytb from './social/ytb/background.js';
 import * as tiktok from './social/tiktok/background.js';
 import * as x from './social/x/background.js';
 
-const socialModules = [ytb, ig, fb, tiktok, x];
+import * as reddit from './social/reddit/background.js';
+import * as pinterest from './social/pinterest/background.js';
+import * as vimeo from './social/vimeo/background.js';
+import * as dailymotion from './social/dailymotion/background.js';
+import * as bilibili from './social/bilibili/background.js';
+
+const socialModules = [ytb, ig, fb, tiktok, x, reddit, pinterest, vimeo, dailymotion, bilibili];
 
 // Logger tiện ích cho background script
 const log = {

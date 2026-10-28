@@ -385,5 +385,89 @@
         "xmlhttprequest"
       ]
     }
+  },
+  {
+    "id": 14,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.bilibili.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.bilibili.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||bilivideo.com",
+      "resourceTypes": [
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 15,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.reddit.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.reddit.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||v.redd.it",
+      "resourceTypes": [
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 16,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.pinterest.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.pinterest.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||v.pinimg.com",
+      "resourceTypes": [
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
   }
 ]
