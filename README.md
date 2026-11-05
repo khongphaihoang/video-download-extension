@@ -1,163 +1,193 @@
 # Video Grabber 🎬
 
-**Video Grabber** là tiện ích mở rộng (Chrome Extension Manifest V3) mạnh mẽ dành cho các trình duyệt Chromium (Google Chrome, Microsoft Edge, Cốc Cốc, Brave), giúp tự động phát hiện, bắt luồng và tải video từ hầu hết các trang web — đặc biệt hỗ trợ chuyên sâu cho **YouTube**, **Facebook (kể cả Group kín)**, **TikTok**, **Instagram** và **X (Twitter)**.
+**Video Grabber** là tiện ích mở rộng Chrome (Manifest V3, `minimum_chrome_version: 116`) giúp tự động phát hiện, bắt luồng và tải video từ hầu hết trang web — hỗ trợ chuyên sâu cho **YouTube, Facebook, Instagram, TikTok, X (Twitter), Reddit, Pinterest, Vimeo, Dailymotion và Bilibili**.
+
+Chạy được trên các trình duyệt Chromium: Google Chrome, Microsoft Edge, Brave, Cốc Cốc.
 
 ---
 
-## ✨ Tính năng nổi bật
+## ✨ Tính năng
 
-- ⚡ **Bắt luồng theo thời gian thực:** Hook trực tiếp các luồng phát MSE (Media Source Extensions), DASH, HLS và thẻ video HTML5 ngay khi video bắt đầu chạy.
-- ▶️ **YouTube (Đầy đủ mọi độ phân giải):**
-  - **Tải nhanh (360p / 480p Shorts):** Tải trực tiếp qua trình duyệt với đầy đủ âm thanh và hình ảnh, không cần cài đặt thêm phần mềm nào.
-  - **Tải chất lượng cao HQ (480p, 720p, 1080p, 2K, 4K):** Tích hợp Native Host tự động điều khiển `yt-dlp` và `ffmpeg` tải và ghép luồng hình + tiếng thành file MP4 hoàn chỉnh.
-- 🔵 **Facebook (Hỗ trợ Group Private / Nhóm kín):**
-  - Tải Reels, Watch, bài viết cá nhân và video trong nhóm kín.
-  - Tận dụng chính phiên đăng nhập (session) của bạn trên trình duyệt, không yêu cầu cấp quyền hay nhập tài khoản/mật khẩu.
-- 🎵 **TikTok:** Cơ chế tải thông minh vượt qua các hạn chế chống tải trực tiếp và lỗi 403 Forbidden của CDN Akamai.
-- 📸 **Instagram:** Bắt nhanh Reels, Post video và Story.
-- 👁️ **Xem thử trực tiếp (Preview):** Phát video xem trước ngay trong Popup trước khi quyết định tải về.
-- 🛠️ **Bộ công cụ chẩn đoán & Debug tích hợp:**
-  - Nút **[🔄 Reload Ext & Tab]** 1-click giúp nạp lại mã nguồn mới mà không cần vào `chrome://extensions`.
-  - Đèn trạng thái kết nối và Live Logs ghi nhận 25 sự kiện mạng gần nhất.
-  - 1-click sao chép báo cáo chẩn đoán (Diagnostic Report) để kiểm tra lỗi.
+- ⚡ **Bắt luồng thời gian thực:** hook `fetch`, `XMLHttpRequest`, `HTMLMediaElement.src`, `setAttribute('src')`, `play()` trong MAIN world; kết hợp `PerformanceObserver` và quét DOM/JSON nhúng ở ISOLATED world.
+- 🎯 **Nhận diện "video đang xem":** tự đánh dấu video đang phát (kể cả Reels/Shorts/feed cuộn) và ghim lên đầu danh sách.
+- 🎚️ **Chọn chất lượng:** gom nhiều biến thể (1080p/720p/480p…) thành một thẻ, chọn độ phân giải trước khi tải.
+- 👁️ **Xem thử (Preview):** phát video ngay trong popup; tự fallback sang tải blob qua phiên của tab khi CDN chặn.
+- ⬇️ **Tải linh hoạt:** `chrome.downloads` → nếu bị chặn (403/CORS) tự chuyển sang tải blob trong tab.
+- ⭐ **YouTube HQ qua yt-dlp:** ghép hình + tiếng bằng `yt-dlp` + `ffmpeg` qua Native Messaging (720p → 4K), có thanh tiến độ.
+- 🛠️ **Chẩn đoán & Debug:** trạng thái content script / MAIN world, thống kê nguồn bắt được, 25 sự kiện gần nhất, copy báo cáo, nút **Reload Ext & Tab** 1-click.
+- 🎨 **5 giao diện:** Dark, Apple Light, Linear Tech, Nordic Frost, Warm Paper (lưu trong `localStorage`).
 
 ---
 
-## 🚀 Hướng dẫn cài đặt
+## 🚀 Cài đặt
 
-### 1. Cài đặt Extension vào trình duyệt
+### 1. Nạp extension
 
-1. Tải hoặc clone mã nguồn extension về máy tính.
-2. Mở trang quản lý tiện ích trên trình duyệt:
-   - Chrome: `chrome://extensions`
-   - Edge: `edge://extensions`
-   - Cốc Cốc: `coccoc://extensions`
-3. Bật công tắc **Developer mode** (Chế độ dành cho nhà phát triển) ở góc trên bên phải.
-4. Bấm **Load unpacked** (Tải tiện ích đã giải nén) → chọn thư mục mã nguồn extension này.
-5. Ghim icon **Video Grabber** lên thanh công cụ trình duyệt để tiện sử dụng.
-6. **Lưu ý:** Ghi nhớ hoặc copy chuỗi **ID** của extension (ví dụ: `dhmmcdjieldakilcgkojlcgmobeiddfg`) hiển thị trên thẻ extension.
+1. Clone/tải mã nguồn về máy.
+2. Mở `chrome://extensions` (Edge: `edge://extensions`, Cốc Cốc: `coccoc://extensions`).
+3. Bật **Developer mode** → **Load unpacked** → chọn thư mục dự án.
+4. Ghim icon **Video Grabber** lên thanh công cụ.
+5. Ghi lại **ID extension** hiển thị trên thẻ (cần cho bước Native Host).
 
----
-
-### 2. Cài đặt Native Host (Tùy chọn — Dùng để tải YouTube 1080p, 2K, 4K)
+### 2. Native Host (tùy chọn — chỉ cần cho YouTube 720p/1080p/2K/4K)
 
 > [!NOTE]
-> Nếu bạn chỉ cần tải video Facebook, TikTok, Instagram và YouTube ở độ phân giải 360p, bạn **không cần** thực hiện bước này.
-> Nếu muốn tải YouTube ở độ phân giải cao (**720p, 1080p, 2K, 4K**), hãy chạy lệnh bên dưới một lần duy nhất.
+> Tải Facebook, TikTok, Instagram, Reddit… và YouTube 360p **không cần** bước này.
 
-1. Mở cửa sổ **PowerShell** tại thư mục `native-host` của dự án:
-   ```powershell
-   cd native-host
-   .\install.ps1 -ExtensionId <ID_EXTENSION_CỦA_BẠN> -InstallDeps
-   ```
-   *Ví dụ:*
-   ```powershell
-   .\install.ps1 -ExtensionId dhmmcdjieldakilcgkojlcgmobeiddfg -InstallDeps
-   ```
-   *(Tham số `-InstallDeps` sẽ tự động tải và cài đặt `yt-dlp` và `ffmpeg` qua Windows Package Manager `winget` nếu máy chưa có).*
-2. Vào `chrome://extensions` bấm nút **🔄 Reload** lại extension.
+Yêu cầu: **Python** trong PATH, `yt-dlp`, `ffmpeg`.
 
----
+```powershell
+cd native-host
+.\install.ps1 -ExtensionId <ID_EXTENSION> -InstallDeps
+```
 
-## 📖 Hướng dẫn sử dụng
-
-### 1. YouTube
-
-1. Mở video hoặc Shorts trên YouTube.
-2. Bấm icon extension trên thanh công cụ.
-3. **Lựa chọn cách tải:**
-   - **Tải nhanh (360p / 480p Shorts):** Bấm nút **⬇️ Tải** màu xanh để tải ngay qua trình duyệt (đầy đủ âm thanh & hình ảnh).
-   - **Tải chất lượng cao (480p – 4K):** Chọn độ phân giải mong muốn tại hàng **Tải HQ:** (ví dụ: `1080p`, `4K`) rồi bấm nút **⬇️ Tải (yt-dlp)**. File hoàn chỉnh sẽ tự động được lưu vào thư mục `Downloads`.
-
-### 2. Facebook (Video công khai & Group kín)
-
-1. Mở bài viết có video hoặc mở nhóm kín Facebook.
-2. Bấm **Play** để video phát (extension cần video phát để nhận diện luồng).
-3. Mở popup extension:
-   - Nếu video chưa xuất hiện ngay, bấm nút **Quét sâu** để extension phân tích mã nguồn HTML và JSON nhúng.
-   - Chọn chất lượng HD/SD tương ứng rồi bấm **⬇️ Tải**.
-
-### 3. TikTok & Instagram
-
-1. Mở video TikTok hoặc Reel Instagram.
-2. Bấm vào icon extension → danh sách link tải sẽ hiển thị.
-3. Bấm **👁️ Xem thử** để xem video trước, hoặc bấm **⬇️ Tải** để lưu về máy.
-
-### 4. X (Twitter)
-
-1. Mở bất kỳ bài đăng (tweet) nào chứa video hoặc ảnh động GIF trên X / Twitter.
-2. Bấm vào icon extension:
-   - Video đang xem sẽ tự động được ghim ở đầu thẻ với tên tác giả (@user) và trích đoạn nội dung tweet.
-   - Lựa chọn độ phân giải mong muốn (**1080p**, **720p**, **480p**,...) tại danh sách chất lượng.
-3. Bấm **⬇️ Tải** để lưu trực tiếp file MP4 sắc nét về máy.
-
-### 5. Các trang web xem phim, tin tức khác
-
-1. Bật phát video trên trang web.
-2. Mở popup extension → chọn file video `.mp4` hoặc luồng stream tương ứng trong danh sách để tải.
+- `-InstallDeps` tự cài `yt-dlp` và `ffmpeg` qua `winget` nếu chưa có.
+- Script sinh ra `vg_host.bat` + `com.videograbber.ytdlp.json` (đã nằm trong `.gitignore`) và đăng ký host vào Registry cho Chrome / Edge / Brave.
+- Gỡ cài đặt: `.\install.ps1 -Uninstall`.
+- Sau khi cài, bấm **🔄 Reload** ở `chrome://extensions`.
 
 ---
 
-## 🏗️ Kiến trúc & Nguyên lý hoạt động
+## 📖 Sử dụng
+
+1. Mở trang có video và **bấm Play** (extension cần luồng phát để nhận diện).
+2. Bấm icon extension:
+   - **Thẻ Hero** hiển thị video đang xem: tiêu đề, tác giả, thumbnail, thời lượng.
+   - Chọn chất lượng → **Tải xuống**.
+   - **Xem thử** để phát trước, **Copy link** để lấy URL trực tiếp.
+3. Tab lọc: **⚡ Đang xem** / **Tất cả** / **File MP4**.
+4. Danh sách **Các video khác đã phát hiện**: bấm để đưa lên Hero, hoặc dùng nút **👁️ Xem / ⬇️ Tải / Copy**.
+5. Footer: **Tải tất cả**, **Copy tất cả URL**.
+6. Không thấy video? Mở **🛠️ Chẩn đoán & Debug** → **Quét sâu lại trang** hoặc **🔄 Reload Ext & Tab**.
+
+### YouTube chất lượng cao
+
+- **Tải nhanh:** nút tải thường (luồng progressive có sẵn âm thanh, thường 360p).
+- **Ghép HQ (yt-dlp):** chọn `720p / 1080p / 1440p / 2160p` trong ô **⭐ Ghép HQ (yt-dlp)** → tải. File MP4 hoàn chỉnh được lưu vào `Downloads`.
+
+---
+
+## 🏗️ Kiến trúc
 
 ```mermaid
 flowchart TD
-    subgraph Browser Context
-        A["inject.js (MAIN World)<br/>Hook fetch, XHR, video.src, YouTube Innertube"] -->|"window.postMessage"| B["content.js (Isolated World)<br/>Lọc URL, quét DOM, phân tích JSON"]
-        P["PerformanceObserver<br/>Giám sát mạng buffer lớn"] --> B
-        B -->|"chrome.runtime.sendMessage"| C["background.js (Service Worker)<br/>Lưu trữ theo Tab, quản lý tải"]
-        D["rules/referer.json<br/>DNR: Tự gắn Referer & User-Agent"] -.-> C
+    subgraph MAIN world
+        A["social/*/inject.js<br/>Hook fetch/XHR/src/play, parse JSON, React Fiber"] --> B["src/inject.js<br/>Điều phối module, lọc candidate"]
     end
-
-    subgraph User Interface
-        E["popup.js / popup.html<br/>Giao diện hiển thị, chọn chất lượng, Preview"] <--> C
-    end
-
-    subgraph Native Host (Tùy chọn)
-        C -->|"Native Messaging<br/>(stdio)"| F["vg_host.py (Python Host)<br/>Điều khiển yt-dlp + ffmpeg"]
-        F --> G["Tải & Ghép luồng 1080p/4K<br/>Lưu trực tiếp vào Downloads"]
-    end
+    B -->|"window.postMessage"| C["src/content.js (ISOLATED)<br/>Lọc, phân loại, gom theo tab"]
+    D["social/*/content.js<br/>Quét script/DOM, chuẩn hoá URL"] --> C
+    E["src/media/engine.js<br/>classify: file / hls / dash / segment"] --> C
+    C -->|"chrome.runtime.sendMessage (media:add)"| F["src/background.js (Service Worker)<br/>storage.session theo tabId, badge, tải file"]
+    G["rules/referer.json<br/>DNR: gắn Referer/Origin/UA"] -.-> F
+    F -->|"Native Messaging"| H["native-host/vg_host.py<br/>yt-dlp + ffmpeg"]
+    I["src/popup.js + src/popup/*<br/>UI, preview, chẩn đoán"] <--> F
 ```
 
-### Cấu trúc mã nguồn
+### Luồng dữ liệu
+
+1. **MAIN world** (`inject.js` + `social/<platform>/inject.js`) hook mạng và media, bắt URL ứng viên, gắn metadata (`code`, `title`, `ytMeta`, `variants`…), gửi qua `window.postMessage`.
+2. **ISOLATED world** (`content.js` + `social/<platform>/content.js`) nhận message, chuẩn hoá URL, loại ảnh/segment/manifest, phân loại bằng `media/engine.js`, gom theo URL rồi flush (debounce 400ms) lên background.
+3. **Service Worker** (`background.js`) lưu danh sách theo `tab:<id>` trong `storage.session`, cập nhật badge, gọi các module social để dedupe/merge/đặt tên file và thực hiện tải.
+4. **Popup** đọc `storage.session`, lọc/dedupe theo nền tảng, render thẻ Hero + danh sách, xử lý tải và preview.
+
+### Cấu trúc thư mục
 
 ```
 download-video-extension/
-├── manifest.json              # Khai báo quyền Manifest V3, Service Worker, Content Scripts
-├── rules/
-│   └── referer.json           # DNR Rules: Tự động gắn Referer/Origin cho fbcdn, googlevideo, tiktok, twimg
-├── native-host/               # Module Native Messaging hỗ trợ tải YouTube HQ
-│   ├── install.ps1            # Script tự động đăng ký host vào Registry & cài đặt dependencies
-│   ├── vg_host.py             # Python Host giao tiếp với extension qua stdin/stdout
-│   └── vg_host.bat            # File batch trung gian khởi chạy Python trên Windows
+├── manifest.json                 # MV3: permissions, content scripts (MAIN + ISOLATED), DNR
+├── rules/referer.json            # DNR: Referer/Origin/UA cho fbcdn, googlevideo, tiktok, twimg, redd.it, pinimg…
+├── native-host/
+│   ├── install.ps1               # Đăng ký host vào Registry + cài yt-dlp/ffmpeg
+│   ├── vg_host.py                # Host Python: ping / download (yt-dlp + ffmpeg), báo tiến độ
+│   └── vg_host.bat               # (sinh tự động) gọi Python
 └── src/
-    ├── background.js          # Service Worker điều phối tải file, lưu session và gọi Native Host
-    ├── content.js             # Content Script gom nguồn, phân tích DOM và gửi dữ liệu lên background
-    ├── inject.js              # MAIN World Script hook network, bắt luồng MSE/DASH
-    ├── popup.html             # Giao diện Popup extension
-    ├── popup.css              # Giao diện Dark-mode, thiết kế responsive
-    ├── popup.js               # Logic điều khiển giao diện Popup, Preview, chất lượng
-    └── social/                # Các module xử lý chuyên biệt theo từng nền tảng
-        ├── fb/                # Xử lý Facebook (Parser JSON, Group private, Reels)
-        ├── ig/                # Xử lý Instagram (Post, Reels, Story)
-        ├── tiktok/            # Xử lý TikTok (Bypass CORS, tải qua Tab blob)
-        └── ytb/               # Xử lý YouTube (Innertube Android API, bộ lọc SABR, HQ)
+    ├── background.js             # Service Worker: storage theo tab, tải file, native host
+    ├── content.js                # Điều phối ISOLATED world
+    ├── inject.js                 # Điều phối MAIN world
+    ├── media/engine.js           # Phân loại media dùng chung
+    ├── popup.html / popup.css    # Giao diện popup
+    ├── popup.js                  # Orchestrator UI
+    ├── popup/                    # state, elements, formatters, filters, render, download, preview, diagnostics, theme
+    └── social/
+        └── <platform>/           # fb, ig, ytb, tiktok, x, reddit, pinterest, vimeo, dailymotion, bilibili
+            ├── inject.js         # MAIN world
+            ├── content.js        # ISOLATED world
+            ├── background.js     # mediaKey / ignoreItem / updateItem / formatFilename / handleDownload
+            └── popup.js          # isXTab / isXItem / matchVideoCode / parseItemInfo / filterAndDedupe
 ```
+
+### Interface module social
+
+Mỗi nền tảng là một module độc lập; core chỉ gọi interface chung:
+
+| World | Hàm chính |
+| :--- | :--- |
+| MAIN (`inject.js`) | `init`, `isPage`, `isCandidate`, `isApiRequest`, `scanResponse`, `onRequest`, `onVideoPlay`, `handleActivePlay`, `resolveVideo`, `decorateCandidate`, `isCurrentRequest`, `onUrlChange` |
+| ISOLATED (`content.js`) | `isPage`, `matchVideoCode`, `isCandidate`, `isRejected`, `normalize`, `onCandidate`, `onProcessUrl`, `onVideoPlay`, `scanScripts`, `scanDeep` |
+| Background | `mediaKey`, `ignoreItem`, `updateItem`, `formatFilename`, `handleDownload`, `probeDownload` |
+| Popup | `isXTab`, `isXItem`, `matchVideoCode`, `parseItemInfo`, `filterAndDedupe` |
+
+Thêm nền tảng mới = tạo thư mục `src/social/<name>/` với 4 file trên và khai báo vào `manifest.json` + các mảng import trong `background.js`, `popup.js`, `popup/formatters.js`, `popup/filters.js`.
 
 ---
 
-## ❓ Xử lý sự cố thường gặp (Troubleshooting)
+## 🌐 Hỗ trợ theo nền tảng
+
+| Nền tảng | Nguồn bắt | Ghi chú |
+| :--- | :--- | :--- |
+| **YouTube** | `ytInitialPlayerResponse`, Innertube `/youtubei/v1/player`, `googlevideo.com/videoplayback` | Tự lấy luồng Android (`c=ANDROID`) khi link web bị 403; bỏ qua luồng SABR; HQ qua yt-dlp |
+| **Facebook** | JSON `browser_native_hd_url`, `playable_url`, `hd_src`…, React Fiber, stream `bytestart/byteend` | Hỗ trợ Reels, Watch, Group kín; dùng phiên đăng nhập của tab |
+| **Instagram** | `video_versions`, `video_url`, `playback_url`, GraphQL, React Fiber | Reels, Post, Story; loại ảnh `t51/dst-jpg` |
+| **TikTok** | `__UNIVERSAL_DATA_FOR_REHYDRATION__`, `SIGI_STATE`, `playAddr/downloadAddr`, `bitrateInfo` | Tải qua blob trong tab để vượt 403 của CDN Akamai |
+| **X (Twitter)** | GraphQL `video_info`, `video.twimg.com`, DOM tweet | Giữ nhiều biến thể MP4/HLS, ưu tiên MP4 |
+| **Reddit** | `reddit_video.fallback_url`, `shreddit-player`, `v.redd.it` | Sinh biến thể `DASH_<height>.mp4` |
+| **Pinterest** | `__PWS_DATA__`, `video_list`, `v.pinimg.com` | |
+| **Vimeo** | `playerConfig`, `player.vimeo.com/video/<id>/config` | Hỗ trợ iframe embed |
+| **Dailymotion** | `player/metadata/video/<id>`, `dmcdn.net` | Hỗ trợ iframe embed |
+| **Bilibili** | `__playinfo__`, `x/player/wbi/playurl`, `bilivideo.com` | DASH + durl, map mã chất lượng 8K→360p |
+| **Trang khác** | `PerformanceObserver`, thẻ `<video>/<source>`, link `.mp4` | Chỉ tải file hoàn chỉnh; HLS/DASH/segment bị loại |
+
+---
+
+## 🔐 Quyền & quyền riêng tư
+
+| Quyền | Mục đích |
+| :--- | :--- |
+| `activeTab`, `tabs` | Đọc tab đang mở, gửi message tới content script |
+| `scripting` | Fallback preview/tải qua `executeScript` |
+| `downloads` | Lưu file vào thư mục Downloads |
+| `storage` | `storage.session` lưu danh sách video theo tab |
+| `declarativeNetRequest` | Gắn `Referer`/`Origin`/`User-Agent` cho CDN (xem `rules/referer.json`) |
+| `nativeMessaging` | Gọi `yt-dlp`/`ffmpeg` cục bộ cho YouTube HQ |
+| `host_permissions: <all_urls>` | Bắt luồng trên mọi trang |
+
+- Dữ liệu chỉ nằm trong `storage.session` của trình duyệt, **không gửi ra server nào**.
+- Native Host chỉ chạy cục bộ, chỉ chấp nhận URL YouTube và chỉ cho phép đúng extension ID đã đăng ký.
+
+---
+
+## 🧰 Debug
+
+- **Popup → 🛠️ Chẩn đoán & Debug:** trạng thái content script, MAIN world, PerformanceObserver, số URL bắt được theo nguồn (`inject`, `youtube`, `network`, `dom`, `fb-json`, `ig-json`), số bị loại, lỗi gửi, live logs.
+- **DevTools Console của trang:** gõ `__VG__.status()`, `__VG__.items`, `__VG__.logs`, `__VG__.scan()`.
+- **Service Worker:** `chrome://extensions` → *service worker* để xem log `[VG:Background]`.
+
+---
+
+## ❓ Xử lý sự cố
 
 | Hiện tượng | Nguyên nhân | Cách khắc phục |
 | :--- | :--- | :--- |
-| **Báo lỗi `Chưa cài native host` khi tải HQ** | Chưa đăng ký script vào Registry hoặc ID extension bị thay đổi. | Chạy lại lệnh `.\install.ps1 -ExtensionId <ID_CỦA_BẠN>` trong thư mục `native-host`. |
-| **YouTube chỉ thấy chất lượng 360p** | YouTube phân phối các bản 720p, 1080p, 4K dưới dạng luồng hình câm tách biệt (DASH). | Sử dụng nút **Tải HQ (yt-dlp)** ở ngay bên dưới để tải bản 1080p hoặc 4K có tiếng. |
-| **Video Facebook trong nhóm kín tải bị 403** | Token hoặc link của CDN Facebook đã hết hạn sau 1–2 giờ. | Mở lại bài viết trên Facebook, bấm nút **Quét sâu** trong popup để lấy link mới. |
-| **Popup hiển thị `Chưa bắt được video nào`** | Video chưa được phát hoặc content script chưa nạp kịp. | Bấm **Play** video, sau đó bấm mở mục **🛠️ Chẩn đoán & Debug** → chọn **[🔄 Reload Ext & Tab]**. |
-| **TikTok báo lỗi tải về máy** | Trình duyệt chặn tải trực tiếp từ CDN Akamai do CORS. | Extension sẽ tự động chuyển sang tải ngầm qua blob trong tab, hãy đợi vài giây để file được lưu. |
+| `Chưa cài native host` khi tải HQ | Chưa đăng ký host hoặc ID extension thay đổi | Chạy lại `.\install.ps1 -ExtensionId <ID>` |
+| `Chưa cài yt-dlp` / `Chưa cài ffmpeg` | Thiếu công cụ | `winget install yt-dlp.yt-dlp` và `winget install Gyan.FFmpeg` |
+| YouTube chỉ thấy 360p | 720p+ là luồng DASH tách hình/tiếng | Dùng **⭐ Ghép HQ (yt-dlp)** |
+| Facebook Group kín tải bị 403 | Token CDN hết hạn (~1–2 giờ) | Mở lại bài viết → **Quét sâu** |
+| TikTok báo lỗi tải | CDN Akamai chặn CORS | Extension tự chuyển sang tải blob trong tab, đợi vài giây |
+| Popup báo `Chưa phát hiện video` | Video chưa phát / script chưa nạp | Bấm Play → **Quét sâu** → **🔄 Reload Ext & Tab** |
+| Không chạy trên `chrome://`, Web Store | Trình duyệt cấm extension | Không hỗ trợ |
 
 ---
 
-## 📄 Bản quyền & Giấy phép
+## 📄 Bản quyền
 
-Dự án được phát triển nhằm mục đích học tập, nghiên cứu kỹ thuật và sao lưu dữ liệu cá nhân hợp pháp. Vui lòng tôn trọng quyền sở hữu trí tuệ và điều khoản dịch vụ của các nền tảng nội dung.
+Dự án phục vụ mục đích học tập, nghiên cứu kỹ thuật và sao lưu dữ liệu cá nhân hợp pháp. Vui lòng tôn trọng bản quyền và điều khoản dịch vụ của các nền tảng nội dung.

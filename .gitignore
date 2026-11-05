@@ -36,16 +36,22 @@ env/
 venv/
 
 # =======================================================
-# Logs & Video Test tải về
+# Logs & Video Test tải về (chỉ là output debug khi chạy thử)
 # =======================================================
 *.log
-log/*.mp4
-log/test-dl/
+log/
 
 # =======================================================
 # Chrome Extension Auto-generated Files
 # =======================================================
-_metadata/generated_indexed_rulesets/
+_metadata/
+
+# =======================================================
+# Code chết - không được nạp ở bất kỳ đâu
+# (manifest.json không khai báo, không file nào import,
+#  không file nào dùng global __VG_SOCIAL_BASE__)
+# =======================================================
+src/social/base.js
 
 # =======================================================
 # Hệ điều hành (OS metadata)
@@ -56,4 +62,3 @@ Desktop.ini
 $RECYCLE.BIN/
 .DS_Store
 .log/
-.commandcode/
