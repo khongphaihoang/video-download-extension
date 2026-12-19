@@ -69,16 +69,23 @@
 
       const isXSource = source === 'video-tag' || source === 'source-tag' || source === 'video-play'
         || source === 'video-playing' || source === 'video-click'
-        || source === 'inject:fetch' || source === 'inject:xhr' || source === 'network';
+        || source === 'inject:fetch' || source === 'inject:xhr'
+        || source === 'inject:media-src' || source === 'inject:video-src'
+        || source === 'network' || source === 'network-media';
 
       return isVideoCdn && hasVideoPath && isXSource;
     },
 
     isRejected(url, FILE_RE) {
-      if (/(^|\.)(analytics|ads-api|p|log)\.(twitter|x)\.com$/i.test(url)) {
+      let host = '';
+      try {
+        host = new URL(url).hostname;
+      } catch { /* bỏ qua URL không hợp lệ */ }
+
+      if (host && /(^|\.)(analytics|ads-api|p|log)\.(twitter|x)\.com$/i.test(host)) {
         return { reject: true, reason: 'X Telemetry/Analytics' };
       }
-      if (/(^|\.)pbs\.twimg\.com$/i.test(url) && !/\.(mp4|m4v|webm)(\?|#|$)/i.test(url)) {
+      if (host && /(^|\.)pbs\.twimg\.com$/i.test(host) && !/\.(mp4|m4v|webm)(\?|#|$)/i.test(url)) {
         return { reject: true, reason: 'Ảnh pbs.twimg.com (không phải video)' };
       }
       if (/\.(jpe?g|png|gif|webp|avif|heic|svg|ico)(\?|#|$)/i.test(url)) {
@@ -105,11 +112,12 @@
       while ((m = re.exec(t)) !== null) {
         const url = unescapeJson(m[0]);
         if (/^https?:\/\/video\.twimg\.com/i.test(url)) {
-          const isCurrent = !!(currentTweetId && (t.includes(currentTweetId) || location.href.includes(currentTweetId)));
+          // Chỉ gắn isCurrent/code nếu chính nội dung script chứa ID tweet hiện tại
+          const isCurrent = !!(currentTweetId && t.includes(currentTweetId));
           if (addFn(url, 'x-json', {
             label: isCurrent ? 'Đang xem' : 'X Video (MP4)',
             isCurrent,
-            code: currentTweetId,
+            code: isCurrent ? currentTweetId : null,
             pageUrl: location.href,
           })) {
             if (bumpStat) bumpStat('dom');

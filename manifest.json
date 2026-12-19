@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Video Grabber",
-  "version": "0.3.33",
+  "version": "0.3.35",
   "description": "Bắt mọi link video từ trang web đang mở.",
   "permissions": [
     "activeTab",

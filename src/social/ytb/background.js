@@ -7,17 +7,21 @@ export function formatFilename(url, index, meta) {
   if (ytMeta && ytMeta.title) {
     const safe = ytMeta.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim();
     const quality = ytMeta.quality || '';
-    const isAudio = ytMeta.isAudio;
-    const ext = isAudio ? '.webm' : '.mp4';
+    const isAudio = !!ytMeta.isAudio;
+    // Phân biệt đuôi .m4a (audio/mp4) và .webm (audio/webm) theo mimeType
+    const ext = isAudio
+      ? (/audio\/mp4|mp4a/i.test(ytMeta.mimeType || '') ? '.m4a' : '.webm')
+      : '.mp4';
     return safe + (quality ? ' [' + quality + ']' : '') + ext;
   }
   return null;
 }
 
 export function isYouTubeUrl(url) {
+  if (!url || typeof url !== 'string') return false;
   try {
     const host = new URL(url).hostname;
-    return /(^|\.)(googlevideo\.com|youtube\.com|youtu\.be)$/i.test(host);
+    return /(^|\.)(googlevideo\.com|youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(host);
   } catch {
     return false;
   }
@@ -25,10 +29,14 @@ export function isYouTubeUrl(url) {
 
 export function extractVideoId(item) {
   if (!item) return null;
+  // Chỉ trích xuất videoId cho item thuộc YouTube để không cướp shortcode 11 ký tự của Instagram
+  const isYt = !!(item.ytMeta || isYouTubeUrl(item.url) || isYouTubeUrl(item.pageUrl));
+  if (!isYt) return null;
+
   if (item.ytMeta && item.ytMeta.videoId) return item.ytMeta.videoId;
   if (item.code && /^[A-Za-z0-9_-]{11}$/.test(item.code)) return item.code;
   const matchId = (str) => {
-    if (!str || typeof str !== 'string') return null;
+    if (!str || typeof str !== 'string' || !isYouTubeUrl(str)) return null;
     const m = str.match(/(?:watch\?v=|shorts\/|live\/|embed\/|\.be\/)([A-Za-z0-9_-]{11})/i);
     return m ? m[1] : null;
   };
@@ -51,13 +59,16 @@ function getYtScore(item) {
   const meta = item.ytMeta || {};
   const url = item.url || '';
   if (meta.isAudio) return 100;
-  // Link Android/Resolved đã được giải mã signature và không bị lỗi 403 được ưu tiên cao nhất
-  if (meta.resolved || url.includes('c=ANDROID')) score += 20000000;
-  if (item.kind === 'file') score += 5000000;
+  // Ưu tiên link Android đã giải mã, kế đến là progressive có tiếng rồi mới đến adaptive chỉ hình
+  if (meta.resolved || url.includes('c=ANDROID')) score += 100000000;
+  if (!meta.isAdaptive && item.kind === 'file') score += 50000000;
   const h = Number(meta.height) || Number(item.height) || 0;
-  if (h > 0) score += h * 10000;
-  const qMatch = String(meta.quality || '').match(/([0-9]{3,4})p/);
-  if (qMatch) score += Number(qMatch[1]) * 10000;
+  if (h > 0) {
+    score += h * 10000;
+  } else {
+    const qMatch = String(meta.quality || '').match(/([0-9]{3,4})p/);
+    if (qMatch) score += Number(qMatch[1]) * 10000;
+  }
   return score;
 }
 
@@ -149,12 +160,11 @@ export async function fetchYouTubeAndroidStream(videoId) {
 export function updateExisting(existing, item, key) {
   if (!key.startsWith('ytb:')) return false;
 
-  const videoId = key.replace('ytb:', '');
-
   if (!Array.isArray(existing.variants)) {
     existing.variants = [{
       url: existing.url,
       label: existing.label,
+      kind: existing.kind,
       ytMeta: existing.ytMeta,
       score: getYtScore(existing),
     }];
@@ -165,6 +175,7 @@ export function updateExisting(existing, item, key) {
       existing.variants.push({
         url: item.url,
         label: item.label,
+        kind: item.kind,
         ytMeta: item.ytMeta,
         score: getYtScore(item),
       });
@@ -174,13 +185,13 @@ export function updateExisting(existing, item, key) {
   existing.variants = existing.variants.filter((v) => v && v.url && !v.url.includes('sabr=1'));
   existing.variants.sort((a, b) => b.score - a.score);
 
-  // Bản ưu tiên (progressive hoặc res cao nhất) làm mặc định
+  // Bản ưu tiên (progressive có tiếng hoặc res cao nhất) làm mặc định
   const best = existing.variants[0];
   if (best && best.url !== existing.url) {
     existing.url = best.url;
     existing.label = best.label || existing.label;
-    existing.kind = item.kind || existing.kind;
-    existing.type = item.type || existing.type;
+    existing.kind = best.kind || existing.kind;
+    existing.type = best.kind || existing.type;
     if (best.ytMeta) existing.ytMeta = best.ytMeta;
   }
 
@@ -190,46 +201,6 @@ export function updateExisting(existing, item, key) {
 
   if (Array.isArray(item.sources)) {
     existing.sources = [...new Set([...(existing.sources || []), ...item.sources])];
-  }
-
-  // Tự động giải mã luồng Android trực tiếp nếu chưa giải mã
-  if (videoId && !existing._androidResolving && (!existing.url || existing.url.includes('c=WEB'))) {
-    existing._androidResolving = true;
-    fetchYouTubeAndroidStream(videoId).then((stream) => {
-      if (stream && stream.url) {
-        existing.url = stream.url;
-        existing.label = 'YT ' + stream.quality;
-        existing.kind = 'file';
-        existing.type = 'file';
-        if (!existing.title && stream.title) existing.title = stream.title;
-
-        const ytMeta = {
-          height: stream.height,
-          width: stream.width,
-          label: 'YT ' + stream.quality,
-          mimeType: stream.mimeType,
-          quality: stream.quality,
-          title: stream.title || existing.title,
-          videoId: stream.videoId,
-          contentLength: stream.contentLength,
-          resolved: true,
-        };
-        existing.ytMeta = ytMeta;
-
-        const variant = {
-          url: stream.url,
-          label: 'YT ' + stream.quality,
-          ytMeta,
-          score: 25000000,
-        };
-
-        if (!Array.isArray(existing.variants)) existing.variants = [];
-        existing.variants = [variant, ...existing.variants.filter((v) => v.url !== stream.url)];
-        existing.variants.sort((a, b) => b.score - a.score);
-      }
-    }).catch(() => {
-      existing._androidResolving = false;
-    });
   }
 
   return true;
@@ -254,13 +225,18 @@ export async function handleDownload(item, filename, tabId, log) {
 
   const videoId = extractVideoId(item);
   let downloadUrl = rawUrl;
+  const isAudio = !!(item && item.ytMeta && item.ytMeta.isAudio) || /mime=audio(?:%2F|\/)/i.test(rawUrl);
 
-  // Link c=WEB hoặc link chưa giải mã sẽ bị YouTube trả về 403 -> cần lấy link Android
-  let needsResolve = !downloadUrl || downloadUrl.includes('c=WEB') || !downloadUrl.includes('c=ANDROID');
+  // Chỉ tự động giải mã link c=ANDROID cho luồng video (không ghi đè khi người dùng chọn tải audio)
+  let needsResolve = !isAudio && (!downloadUrl || downloadUrl.includes('c=WEB') || !downloadUrl.includes('c=ANDROID'));
 
-  if (!needsResolve && downloadUrl) {
+  if (!needsResolve && !isAudio && downloadUrl) {
     try {
-      const probeRes = await fetch(downloadUrl, { method: 'HEAD' });
+      // Dùng GET với Range 1 byte thay cho HEAD vì nhiều node googlevideo chặn HEAD (403)
+      const probeRes = await fetch(downloadUrl, {
+        method: 'GET',
+        headers: { Range: 'bytes=0-0' },
+      });
       if (!probeRes.ok && probeRes.status === 403) {
         needsResolve = true;
       }
@@ -307,11 +283,15 @@ export async function handleDownload(item, filename, tabId, log) {
 
     if (tabId != null) {
       try {
-        const res = await chrome.tabs.sendMessage(tabId, {
-          type: 'content:download-blob',
-          url: downloadUrl,
-          filename,
-        });
+        const res = await chrome.tabs.sendMessage(
+          tabId,
+          {
+            type: 'content:download-blob',
+            url: downloadUrl,
+            filename,
+          },
+          { frameId: 0 }
+        );
         if (res && res.ok) {
           if (log) log.info(`[YouTube] Tải fallback qua tab blob thành công: ${filename}`);
           return { ok: true, id: 'tab-blob', url: downloadUrl };

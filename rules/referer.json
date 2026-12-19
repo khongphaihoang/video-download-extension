@@ -53,6 +53,34 @@
     }
   },
   {
+    "id": 12,
+    "priority": 2,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "remove"
+        },
+        {
+          "header": "Origin",
+          "operation": "remove"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||googlevideo.com*c=ANDROID*",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
     "id": 3,
     "priority": 1,
     "action": {
@@ -324,41 +352,6 @@
     }
   },
   {
-    "id": 12,
-    "priority": 2,
-    "action": {
-      "type": "modifyHeaders",
-      "requestHeaders": [
-        {
-          "header": "User-Agent",
-          "operation": "set",
-          "value": "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X; en_US)"
-        },
-        {
-          "header": "X-YouTube-Client-Name",
-          "operation": "set",
-          "value": "5"
-        },
-        {
-          "header": "X-YouTube-Client-Version",
-          "operation": "set",
-          "value": "21.26.4"
-        },
-        {
-          "header": "Origin",
-          "operation": "set",
-          "value": "https://www.youtube.com"
-        }
-      ]
-    },
-    "condition": {
-      "urlFilter": "||youtube.com/youtubei/v1/player*app=ios*",
-      "resourceTypes": [
-        "xmlhttprequest"
-      ]
-    }
-  },
-  {
     "id": 13,
     "priority": 1,
     "action": {
@@ -379,6 +372,126 @@
     "condition": {
       "urlFilter": "||twimg.com",
       "resourceTypes": [
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 14,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.tiktok.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.tiktok.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||tiktokcdn-eu.com",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 15,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.tiktok.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.tiktok.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||tiktokv.com",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 16,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.tiktok.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.tiktok.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||tiktokv.us",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 17,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.tiktok.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.tiktok.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||tiktokv.eu",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
         "media",
         "other",
         "object",

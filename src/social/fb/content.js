@@ -178,8 +178,8 @@
         const media = new URL(url);
         if (/(^|\.)(scontent[^.]*|video[^.]*)\.fbcdn\.net$/i.test(media.hostname)) {
           const fbMediaPath = media.pathname;
-          if ((media.searchParams.has('bytestart') || media.searchParams.has('byteend'))
-            && (source === 'inject:fetch' || source === 'inject:xhr' || source === 'inject:fb-active-stream')
+          // cleanMediaUrl đã xóa bytestart/byteend trước đó, nên kiểm tra trực tiếp nguồn active stream
+          if ((source === 'inject:fb-active-stream' || (extra && extra.activeMediaUrl))
             && extra && extra.isCurrent) {
             activeFbMediaPath = fbMediaPath;
             for (const item of items.values()) {
@@ -298,12 +298,10 @@
     },
 
     scanDeep(root, addFn, bumpStat) {
-      if (!root) return;
-      if (isFacebookPage()) {
-        document.querySelectorAll('script').forEach((s) => {
-          this.scanScripts(s, addFn, bumpStat);
-        });
-      }
+      if (!root || !isFacebookPage()) return;
+      document.querySelectorAll('script').forEach((s) => {
+        this.scanScripts(s, addFn, bumpStat);
+      });
       try {
         extractFbJson(root.innerHTML, addFn, bumpStat);
       } catch { /* ignore */ }
@@ -311,12 +309,20 @@
 
     matchVideoCode(href) {
       if (!href) return null;
-      const match = href.match(/\/(?:videos|reel|reels)\/([0-9]+)/i)
-        || href.match(/[?&]v=([0-9]+)/i)
-        || href.match(/\/posts\/([0-9]+)/i)
-        || href.match(/[?&]story_fbid=([0-9]+)/i)
-        || href.match(/[?&]fbid=([0-9]+)/i);
-      return match ? match[1] : null;
+      try {
+        const u = new URL(href, location.href);
+        if (!/(^|\.)(facebook\.com|fb\.com)$/i.test(u.hostname)) return null;
+        // Hỗ trợ bài viết, video, reel, group permalink và link chia sẻ
+        const match = u.pathname.match(/\/(?:videos|reel|reels|posts|permalink)\/([0-9]+)(?:\/|$)/i)
+          || u.pathname.match(/\/watch\/([0-9]+)(?:\/|$)/i)
+          || u.pathname.match(/\/share\/(?:v|r)\/([A-Za-z0-9_-]+)(?:\/|$)/i);
+        if (match) return match[1];
+        for (const param of ['v', 'story_fbid', 'fbid', 'multi_permalinks']) {
+          const val = u.searchParams.get(param);
+          if (val && /^[0-9]+$/.test(val)) return val;
+        }
+      } catch { /* bỏ qua URL không hợp lệ */ }
+      return null;
     },
 
     unescapeJson,

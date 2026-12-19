@@ -26,7 +26,7 @@
   const BAD_RE = /\.(jpe?g|png|gif|webp|avif|heic|svg|css|js|mjs|woff2?|ttf|ico|json|map|m3u8|mpd|ts|m4s)(\?|#|$)/i;
 
   const MEDIA_HOST_RE =
-    /(^|\.)(video[^.]*\.fbcdn\.net|scontent[^.]*\.fbcdn\.net|cdninstagram\.com|googlevideo\.com|video\.twimg\.com|vimeocdn\.com|tiktokcdn\.com|tiktokcdn-us\.com|byteoversea\.com|ibytedtos\.com|(v[0-9]+[^.]*|webapp[^.]*)\.tiktok\.com|akamaized\.net|cloudfront\.net|mux\.com|bunnycdn\.com|streamable\.com|dailymotion\.com|jwplayer\.com|brightcove\.net|kaltura\.com)$/i;
+    /(^|\.)(video[^.]*\.fbcdn\.net|scontent[^.]*\.fbcdn\.net|cdninstagram\.com|googlevideo\.com|video\.twimg\.com|vimeocdn\.com|tiktokcdn\.com|tiktokcdn-us\.com|tiktokcdn-eu\.com|tiktokv\.com|tiktokv\.us|tiktokv\.eu|byteoversea\.com|ibytedtos\.com|(v[0-9]+|webapp)[a-z0-9.-]*\.tiktok\.com|akamaized\.net|cloudfront\.net|mux\.com|bunnycdn\.com|streamable\.com|dailymotion\.com|jwplayer\.com|brightcove\.net|kaltura\.com)$/i;
 
   // Logger
   const log = {
@@ -227,16 +227,62 @@
     const isCurrent = !!(extra && extra.isCurrent) || decision.isCurrent || moduleProcessIsCurrent;
     const existing = items.get(url);
     if (existing) {
-      if (!existing.sources.includes(source)) existing.sources.push(source);
-      if (finalLabel && !existing.label) existing.label = finalLabel;
-      if (extra && extra.code && !existing.code) existing.code = extra.code;
+      let dirty = false;
+      if (!existing.sources.includes(source)) {
+        existing.sources.push(source);
+        dirty = true;
+      }
+      if (finalLabel && !existing.label) {
+        existing.label = finalLabel;
+        dirty = true;
+      }
+      if (extra && extra.code && !existing.code) {
+        existing.code = extra.code;
+        dirty = true;
+      }
+      if (extra && extra.author && !existing.author) {
+        existing.author = extra.author;
+        dirty = true;
+      }
+      if (extra && extra.duration && !existing.duration) {
+        existing.duration = extra.duration;
+        dirty = true;
+      }
+      if (extra && extra.poster && !existing.poster) {
+        existing.poster = extra.poster;
+        dirty = true;
+      }
+      if (extra && extra.title && !existing.title) {
+        existing.title = extra.title;
+        dirty = true;
+      }
+      if (extra && extra.contentLength && !existing.contentLength) {
+        existing.contentLength = extra.contentLength;
+        dirty = true;
+      }
+      if (extra && Array.isArray(extra.variants) && extra.variants.length > 0) {
+        const merged = Array.isArray(existing.variants) ? [...existing.variants] : [];
+        const seenVar = new Set(merged.map((v) => v && v.url));
+        for (const v of extra.variants) {
+          if (v && v.url && !seenVar.has(v.url)) {
+            seenVar.add(v.url);
+            merged.push(v);
+            dirty = true;
+          }
+        }
+        existing.variants = merged;
+      }
       if (isCurrent) {
         for (const it of items.values()) it.isCurrent = false;
         existing.isCurrent = true;
         existing.foundAt = Date.now();
-        existing._needsUpdate = true;
         if (extra && extra.title) existing.title = extra.title;
         if (extra && extra.pageUrl) existing.pageUrl = extra.pageUrl;
+        if (extra && extra.author) existing.author = extra.author;
+        dirty = true;
+      }
+      if (dirty) {
+        existing._needsUpdate = true;
         scheduleFlush();
       }
       return false;
@@ -271,6 +317,10 @@
       label: finalLabel,
       poster: (extra && extra.poster) || null,
       title: (extra && extra.title) || null,
+      author: (extra && extra.author) || null,
+      duration: (extra && extra.duration) || null,
+      variants: (extra && Array.isArray(extra.variants) && extra.variants.length > 0) ? extra.variants : null,
+      contentLength: (extra && extra.contentLength) || null,
       code: (extra && extra.code) || null,
       isCurrent: isCurrent,
       pageUrl: (extra && extra.pageUrl) || location.href,
@@ -352,9 +402,10 @@
     }
 
     if (typeof d.url !== 'string') return;
+    // Bất kỳ message hợp lệ nào từ MAIN world đều xác nhận inject.js đang chạy
+    injectAlive = true;
 
     if (d.via === '__ping') {
-      injectAlive = true;
       log.info('Đã kết nối với inject.js (MAIN world)');
       addLog('system', 'inject', 'MAIN world script đã kết nối', {});
       return;
@@ -618,18 +669,22 @@
 
     let lastContentUrl = location.href;
     handleUrlChange = function (newUrl) {
-      const targetUrl = newUrl || location.href;
+      // Bảo vệ trường hợp gọi từ event listener (ví dụ popstate truyền PopStateEvent)
+      const targetUrl = typeof newUrl === 'string' && newUrl ? newUrl : location.href;
       if (targetUrl === lastContentUrl) return;
       const oldUrl = lastContentUrl;
       lastContentUrl = targetUrl;
       log.info('URL trang thay đổi (SPA navigation):', { from: oldUrl, to: lastContentUrl });
 
-      try {
-        chrome.runtime.sendMessage({
-          type: 'tab:url-changed',
-          url: targetUrl,
-        }).catch(() => { });
-      } catch { /* ignore */ }
+      // Chỉ gửi tab:url-changed từ top frame để tránh iframe làm reload popup
+      if (window.top === window) {
+        try {
+          chrome.runtime.sendMessage({
+            type: 'tab:url-changed',
+            url: targetUrl,
+          }).catch(() => { });
+        } catch { /* ignore */ }
+      }
 
       // Khi chuyển video trên trang single video (TikTok, Reels, Watch):
       // Đặt tất cả item cũ isCurrent = false và đánh dấu _needsUpdate để background cập nhật
@@ -661,7 +716,7 @@
       }, '*');
     };
 
-    window.addEventListener('popstate', handleUrlChange);
+    window.addEventListener('popstate', () => handleUrlChange());
     const origPush = history.pushState;
     history.pushState = function () {
       const res = origPush.apply(this, arguments);
@@ -745,6 +800,7 @@
     }
 
     if (msg.type === 'content:probe') {
+      if (window.top !== window) return undefined;
       (async () => {
         try {
           const isTt = /tiktok/i.test(msg.url);

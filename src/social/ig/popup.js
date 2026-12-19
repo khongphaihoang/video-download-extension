@@ -7,14 +7,20 @@ export function isInstagramItem(item, facebookPage = false) {
   const host = item.host || '';
   const pageUrl = item.pageUrl || '';
   const url = item.url || '';
-  const sources = Array.isArray(item.sources) ? item.sources.join(' ') : (item.source || '');
+  const sources = Array.isArray(item.sources) ? item.sources : (item.source ? [item.source] : []);
   const label = item.label || '';
+  const hasExplicitIgSource = sources.some((s) => /^(?:ig-json|ig-manifest|inject:ig-)/i.test(String(s)));
+
+  let pageHost = '';
+  try {
+    if (pageUrl) pageHost = new URL(pageUrl).hostname;
+  } catch { /* bỏ qua pageUrl lỗi */ }
 
   return (
+    /(^|\.)instagram\.com$/i.test(pageHost) ||
     host.includes('instagram') ||
-    pageUrl.includes('instagram.com') ||
     label.includes('Instagram') ||
-    sources.includes('ig') ||
+    hasExplicitIgSource ||
     (!facebookPage && (
       url.includes('/o1/v/t16/') ||
       url.includes('/v/t50.') ||
@@ -28,9 +34,16 @@ export function isInstagramItem(item, facebookPage = false) {
 
 export function matchVideoCode(url) {
   if (!url) return null;
-  const match = url.match(/instagram\.com\/(?:reel|reels|p)\/([A-Za-z0-9_-]+)/i)
-    || url.match(/\/(?:reel|reels|p)\/([A-Za-z0-9_-]+)/i);
-  return match ? match[1] : null;
+  try {
+    const u = new URL(url);
+    // Yêu cầu đúng domain instagram.com để không khớp nhầm /reel/ của Facebook
+    if (!/(^|\.)instagram\.com$/i.test(u.hostname)) return null;
+    const match = u.pathname.match(/(?:^|\/)(?:reel|reels|p|tv)\/([A-Za-z0-9_-]+)(?:\/|$)/i)
+      || u.pathname.match(/\/stories\/[^/]+\/([0-9]+)(?:\/|$)/i);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
 }
 
 export function parseItemInfo(item, facebookPage = false) {
@@ -70,6 +83,7 @@ export function parseItemInfo(item, facebookPage = false) {
     title,
     quality: item.quality || null,
     shortcode,
+    variants: Array.isArray(item.variants) ? item.variants : undefined,
     thumbnail: item.poster || item.thumbnail || null,
     author: author || 'Instagram',
   };

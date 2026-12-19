@@ -19,19 +19,52 @@ import shutil
 import struct
 import subprocess
 import sys
+import threading
 
 HOST_VERSION = "1.0.0"
+MAX_MESSAGE_BYTES = 10 * 1024 * 1024
 YT_URL_RE = re.compile(r"^https?://([a-z0-9-]+\.)?(youtube\.com|youtu\.be)/", re.I)
 PROGRESS_RE = re.compile(r"^VGPROG\|([^|]*)\|([^|]*)\|([^|]*)$")
+PLAN_PREFIX = "VGPLAN|"
 
 
 # --------------------------------------------------------------- stdio protocol
+def ensure_windows_binary_stdio():
+    """Ép stdin/stdout sang chế độ nhị phân trên Windows để tránh hỏng framing 4-byte."""
+    if os.name != "nt":
+        return
+    try:
+        import msvcrt
+
+        msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
+        msvcrt.setmode(sys.stdout.fileno(), os.O_BINARY)
+    except Exception:
+        pass
+
+
+def _read_exact(stream, size):
+    """Đọc chính xác đủ số byte yêu cầu từ stream hoặc trả None nếu gặp EOF sớm."""
+    chunks = []
+    remaining = size
+    while remaining > 0:
+        chunk = stream.read(remaining)
+        if not chunk:
+            return None
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
 def read_message():
-    raw_len = sys.stdin.buffer.read(4)
-    if len(raw_len) < 4:
+    raw_len = _read_exact(sys.stdin.buffer, 4)
+    if not raw_len:
         return None
     (length,) = struct.unpack("<I", raw_len)
-    data = sys.stdin.buffer.read(length)
+    if length <= 0 or length > MAX_MESSAGE_BYTES:
+        return None
+    data = _read_exact(sys.stdin.buffer, length)
+    if not data:
+        return None
     return json.loads(data.decode("utf-8"))
 
 
@@ -163,12 +196,14 @@ def handle_download(msg):
         "--progress-template",
         "download:VGPROG|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
         "--no-simulate",
+        "--print", f"before_dl:{PLAN_PREFIX}%(filename)s",
         "--print", "after_move:filepath",
         "-o", template,
         url,
     ]
 
     final_file = None
+    planned_file = None
     last_err = ""
     try:
         proc = subprocess.Popen(
@@ -180,30 +215,75 @@ def handle_download(msg):
         send_message({"type": "done", "ok": False, "error": f"Không chạy được yt-dlp: {exc}"})
         return
 
-    for line in proc.stdout:
-        line = line.strip()
-        if not line:
-            continue
-        m = PROGRESS_RE.match(line)
-        if m:
-            pct = re.sub(r"[^0-9.]", "", m.group(1))
-            send_message({
-                "type": "progress",
-                "percent": float(pct) if pct else None,
-                "speed": m.group(2).strip(),
-                "eta": m.group(3).strip(),
-            })
-        elif os.path.isabs(line):
-            final_file = line
+    # Đọc stderr trên luồng riêng để tránh deadlock khi bộ đệm pipe stderr bị đầy
+    stderr_lines = []
 
-    err_text = proc.stderr.read() or ""
-    proc.wait()
-    for ln in err_text.splitlines():
-        if ln.strip():
-            last_err = ln.strip()
+    def _drain_stderr():
+        try:
+            for err_line in proc.stderr:
+                s = err_line.strip()
+                if s:
+                    stderr_lines.append(s)
+        except Exception:
+            pass
 
-    if proc.returncode == 0 and final_file:
-        send_message({"type": "done", "ok": True, "file": final_file})
+    stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+    stderr_thread.start()
+
+    try:
+        for line in proc.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            m = PROGRESS_RE.match(line)
+            if m:
+                pct = re.sub(r"[^0-9.]", "", m.group(1))
+                send_message({
+                    "type": "progress",
+                    "percent": float(pct) if pct else None,
+                    "speed": m.group(2).strip(),
+                    "eta": m.group(3).strip(),
+                })
+            elif line.startswith(PLAN_PREFIX):
+                planned_file = line[len(PLAN_PREFIX):].strip()
+            elif os.path.isabs(line):
+                final_file = line
+
+        proc.wait()
+    finally:
+        # Đảm bảo dọn dẹp tiến trình con yt-dlp/ffmpeg nếu Chrome ngắt kết nối đột ngột (BrokenPipe)
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        try:
+            if proc.stdout:
+                proc.stdout.close()
+        except Exception:
+            pass
+        try:
+            if proc.stderr:
+                proc.stderr.close()
+        except Exception:
+            pass
+
+    stderr_thread.join(timeout=2)
+    if stderr_lines:
+        last_err = stderr_lines[-1]
+
+    # Dự phòng đường dẫn khi file đã tồn tại sẵn nên after_move:filepath không in ra
+    if proc.returncode == 0 and not final_file and planned_file:
+        base, _ = os.path.splitext(planned_file)
+        mp4_candidate = base + ".mp4"
+        final_file = mp4_candidate if os.path.exists(mp4_candidate) else planned_file
+
+    if proc.returncode == 0:
+        send_message({"type": "done", "ok": True, "file": final_file or out_dir})
     else:
         send_message({
             "type": "done", "ok": False,
@@ -226,6 +306,7 @@ def main():
 
 
 if __name__ == "__main__":
+    ensure_windows_binary_stdio()
     try:
         main()
     except Exception as exc:  # noqa: BLE001

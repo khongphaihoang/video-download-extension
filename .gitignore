@@ -39,13 +39,12 @@ venv/
 # Logs & Video Test tải về
 # =======================================================
 *.log
-log/*.mp4
-log/test-dl/
+log/
 
 # =======================================================
 # Chrome Extension Auto-generated Files
 # =======================================================
-_metadata/generated_indexed_rulesets/
+_metadata/
 
 # =======================================================
 # Hệ điều hành (OS metadata)
@@ -56,4 +55,3 @@ Desktop.ini
 $RECYCLE.BIN/
 .DS_Store
 .log/
-.commandcode/

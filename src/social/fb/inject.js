@@ -35,18 +35,31 @@
     }
   }
 
-  function fbAssetIdFromUrl(url) {
+  function parseFbEfg(url) {
     if (typeof url !== 'string') return null;
     try {
       const u = new URL(url, location.href);
       const efg = u.searchParams.get('efg');
       if (efg) {
         const decoded = atob(efg.replace(/_/g, '/').replace(/-/g, '+'));
-        const parsed = JSON.parse(decoded);
-        if (parsed.xpv_asset_id) return String(parsed.xpv_asset_id);
-        if (parsed.video_id) return String(parsed.video_id);
+        return JSON.parse(decoded);
       }
-    } catch { /* ignore */ }
+    } catch { /* bỏ qua lỗi giải mã efg */ }
+    return null;
+  }
+
+  function isFbAudioOnly(url) {
+    const parsed = parseFbEfg(url);
+    const vtag = String((parsed && parsed.vencode_tag) || '').toLowerCase();
+    return /(?:^|[_.-])(?:audio|heaac|aac)(?:$|[_.-])/.test(vtag) || vtag.includes('audio');
+  }
+
+  function fbAssetIdFromUrl(url) {
+    const parsed = parseFbEfg(url);
+    if (parsed) {
+      if (parsed.xpv_asset_id) return String(parsed.xpv_asset_id);
+      if (parsed.video_id) return String(parsed.video_id);
+    }
     return null;
   }
 
@@ -176,7 +189,8 @@
     return s
       .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
       .replace(/\\\//g, '/')
-      .replace(/\\\\/g, '\\');
+      .replace(/\\\\/g, '\\')
+      .replace(/&amp;/g, '&');
   }
 
   function fbVideoIdFromUrl(raw) {
@@ -184,8 +198,8 @@
       const u = new URL(raw, location.href);
       if (!/(^|\.)(facebook\.com|fb\.com)$/i.test(u.hostname)) return null;
 
-      // /videos/123, /reel/123, /reels/123
-      const match = u.pathname.match(/\/(?:videos|reel|reels)\/([0-9]+)(?:\/|$)/i);
+      // /videos/123, /reel/123, /reels/123, /posts/123, /groups/.../permalink/123
+      const match = u.pathname.match(/\/(?:videos|reel|reels|posts|permalink)\/([0-9]+)(?:\/|$)/i);
       if (match) return match[1];
 
       // /watch/?v=123 hoặc /watch/123
@@ -196,17 +210,15 @@
         if (watchMatch) return watchMatch[1];
       }
 
-      // /posts/123
-      const postMatch = u.pathname.match(/\/posts\/([0-9]+)(?:\/|$)/i);
-      if (postMatch) return postMatch[1];
+      // /share/v/<hash> hoặc /share/r/<hash>
+      const shareMatch = u.pathname.match(/\/share\/(?:v|r)\/([A-Za-z0-9_-]+)(?:\/|$)/i);
+      if (shareMatch) return shareMatch[1];
 
-      // story_fbid=123
-      const storyFbid = u.searchParams.get('story_fbid');
-      if (storyFbid && /^[0-9]+$/.test(storyFbid)) return storyFbid;
-
-      // permalink.php?story_fbid=123
-      const fbid = u.searchParams.get('fbid');
-      if (fbid && /^[0-9]+$/.test(fbid)) return fbid;
+      // story_fbid, fbid, multi_permalinks (group private/public)
+      for (const param of ['v', 'story_fbid', 'fbid', 'multi_permalinks']) {
+        const val = u.searchParams.get(param);
+        if (val && /^[0-9]+$/.test(val)) return val;
+      }
     } catch { /* ignore */ }
     return null;
   }
@@ -225,6 +237,9 @@
 
   window.__VG_INJECT_MODULES__.fb = {
     name: 'fb',
+
+    isPage: isFacebookPage,
+    matchPage: isFacebookPage,
 
     isCandidate(url, host, via) {
       const isFbPage = isFacebookPage();
@@ -263,6 +278,8 @@
 
         const isStream = u.searchParams.has('bytestart') || u.searchParams.has('byteend');
         if (isStream) {
+          // Bỏ qua track audio-only DASH để không tải nhầm file chỉ có tiếng
+          if (isFbAudioOnly(url)) return;
           const path = u.pathname;
           const assetId = fbAssetIdFromUrl(url);
 
@@ -330,7 +347,7 @@
     },
 
     decorateCandidate(url, via, meta) {
-      if (!activeVideoContext) return meta;
+      if (!isFacebookPage() || !activeVideoContext) return meta;
       if (/static[^.]*\.fbcdn\.net/i.test(url) || /\/btmanifest\//i.test(url)) return meta;
       const isCurrent = matchesActiveMedia(url)
         || via === 'fb-single-post' || via === 'fb-id-match' || via === 'react-fiber' || via === 'fb-active-stream';
@@ -404,14 +421,15 @@
           const url = unescapeFbJson(m[1]);
           if (/^https?:\/\//i.test(url)) {
             const assetId = fbAssetIdFromUrl(url);
+            const fallbackRank = key.includes('hd') ? 2 : 1;
             if (assetId) {
-              recordPostVideo(assetId, url, { quality: key.includes('hd') ? 'HD' : 'SD', rank: 1 });
+              recordPostVideo(assetId, url, { quality: key.includes('hd') ? 'HD' : 'SD', rank: fallbackRank });
             }
             const isMatch = (targetPostId && assetId && assetId === String(targetPostId))
               || (activeVideoContext && matchesActiveMedia(url));
             if (isMatch) {
               if (targetPostId) {
-                recordPostVideo(String(targetPostId), url, { quality: key.includes('hd') ? 'HD' : 'SD', rank: 1 });
+                recordPostVideo(String(targetPostId), url, { quality: key.includes('hd') ? 'HD' : 'SD', rank: fallbackRank });
               }
               reportActive(url, 'fb-response', { label: key, code: targetPostId || assetId }, ctx);
             } else {
@@ -421,12 +439,19 @@
         }
       }
 
-      // Quét thêm BaseURL trong DASH manifest
+      // Quét thêm BaseURL trong DASH manifest (loại bỏ track audio-only)
       const buRe = /<BaseURL>([^<]{20,4000})<\/BaseURL>/g;
       let bm;
       while ((bm = buRe.exec(text)) !== null) {
         const url = unescapeFbJson(bm[1]);
-        if (/^https?:\/\//i.test(url) && /(^|\.)(scontent[^.]*|video[^.]*)\.fbcdn\.net$/i.test(new URL(url).hostname)) {
+        if (!/^https?:\/\//i.test(url) || isFbAudioOnly(url)) continue;
+        let host = '';
+        try {
+          host = new URL(url).hostname;
+        } catch {
+          continue;
+        }
+        if (/(^|\.)(scontent[^.]*|video[^.]*)\.fbcdn\.net$/i.test(host)) {
           if (activeVideoContext && matchesActiveMedia(url)) {
             reportActive(url, 'fb-response', { label: 'dash-base' }, ctx);
           } else {
@@ -487,7 +512,7 @@
     },
 
     onVideoPlay(videoEl, ctx) {
-      if (!videoEl) return false;
+      if (!isFacebookPage() || !videoEl) return false;
       const active = setActiveVideo(videoEl, ctx);
       const keys = Object.keys(videoEl);
       const fiberKey = keys.find((key) => key.startsWith('__reactFiber$') || key.startsWith('__reactInternalInstance$'));
@@ -519,6 +544,7 @@
     },
 
     handleActivePlay(href, ctx) {
+      if (!isFacebookPage()) return false;
       const fbId = fbVideoIdFromUrl(href) || (activeVideoContext && activeVideoContext.postId);
       if (fbId) {
         const entry = postMap.get(postKey(fbId));
@@ -534,7 +560,7 @@
     },
 
     resolveVideo(code, pageUrl, title, ctx) {
-      if (!code) return false;
+      if (!isFacebookPage() || !code) return false;
       const entry = postMap.get(postKey(code));
       if (entry && entry.url) {
         rememberActiveMedia(entry.url);

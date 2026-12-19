@@ -10,6 +10,23 @@
   const postMap = new Map();
   const postKey = (code) => `ig:${code}`;
 
+  function isInstagramPage() {
+    return /(^|\.)instagram\.com$/i.test(location.hostname);
+  }
+
+  function isIgAudioOnly(raw) {
+    if (typeof raw !== 'string') return false;
+    try {
+      const efg = new URL(raw, location.href).searchParams.get('efg');
+      if (!efg) return false;
+      const parsed = JSON.parse(atob(efg.replace(/_/g, '/').replace(/-/g, '+')));
+      const vtag = String((parsed && parsed.vencode_tag) || '').toLowerCase();
+      return /(?:^|[_.-])(?:audio|heaac|aac)(?:$|[_.-])/.test(vtag) || vtag.includes('audio');
+    } catch {
+      return false;
+    }
+  }
+
   function cleanMediaUrl(raw) {
     if (typeof raw !== 'string') return raw;
     try {
@@ -55,7 +72,9 @@
     try {
       const u = new URL(raw, location.href);
       if (!/(^|\.)instagram\.com$/i.test(u.hostname)) return null;
-      const match = u.pathname.match(/^\/(?:p|reel|reels)\/([A-Za-z0-9_-]+)(?:\/|$)/i);
+      // Hỗ trợ cả URL có username phía trước (/<user>/reel/<code>/), /tv/<code>/ và /stories/<user>/<id>/
+      const match = u.pathname.match(/(?:^|\/)(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)(?:\/|$)/i)
+        || u.pathname.match(/\/stories\/[^/]+\/([0-9]+)(?:\/|$)/i);
       return match ? match[1] : null;
     } catch {
       return null;
@@ -106,18 +125,20 @@
   window.__VG_INJECT_MODULES__.ig = {
     name: 'ig',
 
+    isPage: isInstagramPage,
+    matchPage: isInstagramPage,
     cleanMediaUrl,
 
     isCandidate(url, host, via) {
-      const isIgPage = /(^|\.)instagram\.com$/i.test(location.hostname);
+      const isIgPage = isInstagramPage();
       const isIgCdn = /(^|\.)(fbcdn\.net|cdninstagram\.com)$/i.test(host);
 
       if (!isIgPage || !isIgCdn) {
         return { isVideo: false, isStreamSegment: false };
       }
 
-      // Loại bỏ ảnh
-      if (/(\/v\/t51\.|\/t51\.2885|dst-jpg|dst-webp|\.jpe?g|\.png|\.webp)/i.test(url)) {
+      // Loại bỏ ảnh và track audio-only
+      if (/(\/v\/t51\.|\/t51\.2885|dst-jpg|dst-webp|\.jpe?g|\.png|\.webp)/i.test(url) || isIgAudioOnly(url)) {
         return { isVideo: false, isStreamSegment: false };
       }
 
@@ -147,7 +168,7 @@
     },
 
     onRequest(url, ctx) {
-      if (!/(^|\.)instagram\.com$/i.test(location.hostname) || typeof url !== 'string') return;
+      if (!isInstagramPage() || typeof url !== 'string') return;
       if (/static[^.]*\.fbcdn\.net/i.test(url) || /\/rsrc\.php\//i.test(url)) return;
 
       try {
@@ -156,6 +177,9 @@
 
         const isStream = u.searchParams.has('bytestart') || u.searchParams.has('byteend');
         if (isStream) {
+          // Loại bỏ track audio-only DASH
+          if (isIgAudioOnly(url)) return;
+
           u.searchParams.delete('bytestart');
           u.searchParams.delete('byteend');
           const cleanUrl = u.toString();
@@ -163,15 +187,16 @@
           const currentCode = igCodeFromUrl(location.href);
           const entry = currentCode ? postMap.get(postKey(currentCode)) : null;
 
+          // Nếu đã có URL progressive chuẩn từ GraphQL/video_versions cho bài hiện tại,
+          // không để byte-range preload hoặc DASH video-only ghi đè/cướp isCurrent
+          if (entry && entry.url) return;
+
           const reportFn = ctx && ctx.report;
           if (typeof reportFn === 'function') {
             reportFn(cleanUrl, 'ig-active-stream', {
-              isCurrent: true,
-              label: 'Đang phát',
-              code: currentCode || (entry && entry.code) || null,
-              title: (entry && entry.title) || null,
-              poster: (entry && entry.poster) || null,
-              author: (entry && entry.author) || null,
+              isCurrent: false,
+              label: 'Instagram Stream',
+              code: null,
               pageUrl: location.href,
             });
           }
@@ -180,6 +205,7 @@
     },
 
     onUrlChange(newUrl, ctx) {
+      if (!isInstagramPage()) return;
       const code = igCodeFromUrl(newUrl);
       if (code) {
         const entry = postMap.get(postKey(code));
@@ -192,6 +218,7 @@
             title: entry.title,
             poster: entry.poster,
             author: entry.author,
+            variants: entry.variants,
             pageUrl: newUrl,
           });
         }
@@ -216,10 +243,12 @@
 
       const currentCode = igCodeFromUrl(location.href);
 
-      function handleMediaRecord(rec, parentCode) {
+      function handleMediaRecord(rec, parentCode, carouselSuffix) {
         if (!rec || typeof rec !== 'object') return;
-        const code = rec.code || rec.shortcode || parentCode;
-        if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{5,35}$/.test(code)) return;
+        const baseCode = rec.code || rec.shortcode || parentCode || (rec.pk && String(rec.pk));
+        if (typeof baseCode !== 'string' || !/^[A-Za-z0-9_-]{5,40}$/.test(baseCode)) return;
+        // Phân tách mã từng video trong carousel để không ghi đè lẫn nhau
+        const code = carouselSuffix ? `${baseCode}_${carouselSuffix}` : baseCode;
 
         const title = extractCaption(rec);
         const poster = extractPoster(rec);
@@ -228,20 +257,26 @@
         const versions = rec.video_versions || rec.videoVersions;
         let bestUrl = null;
         let bestRank = 0;
+        let bestWidth = 0;
+        let bestHeight = 0;
         const variants = [];
 
         if (Array.isArray(versions) && versions.length > 0) {
           for (const v of versions) {
             if (!v || typeof v.url !== 'string') continue;
             const clean = cleanMediaUrl(v.url);
+            if (isIgAudioOnly(clean)) continue;
             const w = Number(v.width) || 0;
             const h = Number(v.height) || 0;
             const rank = (w * h) || 1;
-            const quality = h >= 1080 ? '1080p' : h >= 720 ? '720p' : h ? `${h}p` : 'HD';
-            variants.push({ url: clean, quality, width: w, height: h });
+            const minDim = (w && h) ? Math.min(w, h) : (h || w);
+            const quality = minDim >= 1080 ? '1080p' : minDim >= 720 ? '720p' : minDim ? `${minDim}p` : 'HD';
+            variants.push({ url: clean, quality, width: w, height: h, score: rank });
             if (rank > bestRank) {
               bestRank = rank;
               bestUrl = clean;
+              bestWidth = w;
+              bestHeight = h;
             }
           }
         }
@@ -249,15 +284,17 @@
         for (const key of ['video_url', 'playback_url', 'browser_native_hd_url', 'browser_native_sd_url']) {
           if (typeof rec[key] === 'string') {
             const clean = cleanMediaUrl(rec[key]);
+            if (isIgAudioOnly(clean)) continue;
             if (!bestUrl) {
               bestUrl = clean;
               bestRank = 1;
             }
-            variants.push({ url: clean, quality: key.includes('hd') ? 'HD' : 'SD' });
+            variants.push({ url: clean, quality: key.includes('hd') ? 'HD' : 'SD', score: key.includes('hd') ? 2 : 1 });
           }
         }
 
         if (bestUrl) {
+          variants.sort((a, b) => (b.score || 0) - (a.score || 0));
           recordPostVideo(code, bestUrl, {
             rank: bestRank,
             title,
@@ -265,8 +302,12 @@
             author,
             variants,
           });
+          // Lưu thêm theo baseCode nếu là video đầu trong carousel để khớp URL trang
+          if (carouselSuffix && !postMap.has(postKey(baseCode))) {
+            recordPostVideo(baseCode, bestUrl, { rank: bestRank, title, poster, author, variants });
+          }
 
-          const isCurrent = currentCode && code === currentCode;
+          const isCurrent = !!(currentCode && (code === currentCode || (!carouselSuffix && baseCode === currentCode)));
           if (typeof ctx.report === 'function') {
             if (isCurrent) {
               ctx.report(bestUrl, 'ig-single-post', {
@@ -276,6 +317,9 @@
                 title,
                 poster,
                 author,
+                width: bestWidth,
+                height: bestHeight,
+                variants,
                 pageUrl: location.href,
               });
             } else {
@@ -286,7 +330,10 @@
                 title,
                 poster,
                 author,
-                pageUrl: `https://www.instagram.com/reel/${code}/`,
+                width: bestWidth,
+                height: bestHeight,
+                variants,
+                pageUrl: `https://www.instagram.com/reel/${baseCode}/`,
               });
             }
           }
@@ -308,12 +355,17 @@
             handleMediaRecord(record.xdt_shortcode_media);
           }
 
-          // 4. carousel_media
+          // 4. carousel_media (phân tách key từng video theo id hoặc chỉ số)
           if (Array.isArray(record.carousel_media)) {
             const parentCode = record.code || record.shortcode;
-            for (const item of record.carousel_media) {
-              handleMediaRecord(item, parentCode);
-            }
+            const videoItems = record.carousel_media.filter(
+              (it) => it && (it.video_versions || it.videoVersions || it.video_url)
+            );
+            const hasMultipleVideos = videoItems.length > 1;
+            record.carousel_media.forEach((item, idx) => {
+              const suffix = hasMultipleVideos ? String(item.id || item.pk || idx) : null;
+              handleMediaRecord(item, parentCode, suffix);
+            });
           }
         });
       }
@@ -328,6 +380,7 @@
             title: entry.title,
             poster: entry.poster,
             author: entry.author,
+            variants: entry.variants,
             pageUrl: location.href,
           });
         }
@@ -344,7 +397,7 @@
         if (sorted[0] && sorted[0].url) {
           return {
             url: sorted[0].url,
-            quality: sorted[0].width ? `${sorted[0].width}p` : 'HD',
+            quality: sorted[0].height ? `${sorted[0].height}p` : 'HD',
             code: p.code || p.shortcode || null,
             title: extractCaption(p),
           };
@@ -380,7 +433,7 @@
     },
 
     onVideoPlay(videoEl, ctx) {
-      if (!videoEl) return false;
+      if (!isInstagramPage() || !videoEl) return false;
       const keys = Object.keys(videoEl);
       const fiberKey = keys.find((key) => key.startsWith('__reactFiber$') || key.startsWith('__reactInternalInstance$'));
       let fiber = fiberKey && videoEl[fiberKey];
@@ -404,6 +457,7 @@
     },
 
     handleActivePlay(href, ctx) {
+      if (!isInstagramPage()) return false;
       const igCode = igCodeFromUrl(href);
       if (igCode) {
         const entry = postMap.get(postKey(igCode));
@@ -416,6 +470,7 @@
             title: entry.title,
             poster: entry.poster,
             author: entry.author,
+            variants: entry.variants,
             pageUrl: href,
           });
           return true;
@@ -425,8 +480,9 @@
     },
 
     resolveVideo(code, pageUrl, title, ctx) {
+      if (!isInstagramPage()) return false;
       const targetCode = code || igCodeFromUrl(pageUrl);
-      if (!targetCode || !/^[A-Za-z0-9_-]{5,35}$/.test(targetCode)) return false;
+      if (!targetCode || !/^[A-Za-z0-9_-]{5,40}$/.test(targetCode)) return false;
 
       const entry = postMap.get(postKey(targetCode));
       if (entry && entry.url) {
@@ -438,6 +494,7 @@
           title: title || entry.title,
           poster: entry.poster,
           author: entry.author,
+          variants: entry.variants,
           pageUrl: pageUrl || location.href,
         });
         return true;

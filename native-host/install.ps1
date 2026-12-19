@@ -1,4 +1,4 @@
-<#
+﻿<#
   Cài Native Messaging host cho Video Grabber (Windows).
 
   Cách dùng (PowerShell, tại thư mục native-host):
@@ -20,7 +20,8 @@ $BatPath = Join-Path $Dir 'vg_host.bat'
 $Keys = @(
   "HKCU:\Software\Google\Chrome\NativeMessagingHosts\$HostName",
   "HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\$HostName",
-  "HKCU:\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\$HostName"
+  "HKCU:\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\$HostName",
+  "HKCU:\Software\CocCoc\Browser\NativeMessagingHosts\$HostName"
 )
 
 if ($Uninstall) {
@@ -31,19 +32,37 @@ if ($Uninstall) {
 }
 
 if (-not $ExtensionId) { throw 'Thiếu -ExtensionId (xem ở chrome://extensions, bật Developer mode).' }
+$ExtensionId = $ExtensionId.Trim()
+if ($ExtensionId -notmatch '^[a-p]{32}$') {
+  throw "ExtensionId không hợp lệ ('$ExtensionId'). Phải gồm đúng 32 ký tự từ a-p (xem ở chrome://extensions)."
+}
 
-$py = (Get-Command python -ErrorAction SilentlyContinue).Source
-if (-not $py) { $py = (Get-Command py -ErrorAction SilentlyContinue).Source }
-if (-not $py) { throw 'Không tìm thấy Python trong PATH.' }
+# Tìm Python thật trong PATH (bỏ qua stub Microsoft Store WindowsApps và kiểm tra chạy thử)
+$py = $null
+foreach ($cmdName in @('python', 'py')) {
+  $cmds = @(Get-Command $cmdName -All -ErrorAction SilentlyContinue)
+  foreach ($c in $cmds) {
+    if (-not $c.Source -or $c.Source -match '\\WindowsApps\\') { continue }
+    try {
+      & $c.Source --version *> $null
+      if ($LASTEXITCODE -eq 0) {
+        $py = $c.Source
+        break
+      }
+    } catch { }
+  }
+  if ($py) { break }
+}
+if (-not $py) { throw 'Không tìm thấy Python hợp lệ trong PATH (đã bỏ qua stub WindowsApps).' }
 
 if ($InstallDeps) {
   if (-not (Get-Command yt-dlp -ErrorAction SilentlyContinue)) { winget install -e --id yt-dlp.yt-dlp }
   if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { winget install -e --id Gyan.FFmpeg }
 }
 
-# Chrome trên Windows chỉ chạy được exe/bat -> dùng file .bat gọi Python
-$bat = "@echo off`r`n`"$py`" `"$Dir\vg_host.py`" %*`r`n"
-[IO.File]::WriteAllText($BatPath, $bat, [Text.Encoding]::ASCII)
+# Chrome trên Windows chỉ chạy được exe/bat -> dùng file .bat UTF-8 kèm -u gọi Python
+$bat = "@echo off`r`nchcp 65001 >nul`r`n`"$py`" -u `"$Dir\vg_host.py`" %*`r`n"
+[IO.File]::WriteAllText($BatPath, $bat, (New-Object Text.UTF8Encoding($false)))
 
 $manifest = [ordered]@{
   name            = $HostName

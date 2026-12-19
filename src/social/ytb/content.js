@@ -11,7 +11,7 @@
 
   function isYouTubePage() {
     try {
-      return /^(www\.|m\.)?youtube\.com$/i.test(location.hostname);
+      return /^(www\.|m\.|music\.)?youtube\.com$/i.test(location.hostname);
     } catch {
       return false;
     }

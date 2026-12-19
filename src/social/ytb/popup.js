@@ -3,7 +3,7 @@
  */
 
 export function isYouTubeTab(tabUrl) {
-  return !!(tabUrl && /^https?:\/\/(www\.|m\.)?youtube\.com\//i.test(tabUrl));
+  return !!(tabUrl && /^https?:\/\/(www\.|m\.|music\.)?youtube\.com\//i.test(tabUrl));
 }
 
 export const matchTab = isYouTubeTab;
@@ -24,13 +24,16 @@ function getYtScore(item) {
   const meta = item.ytMeta || {};
   const url = item.url || '';
   if (meta.isAudio) return 100;
-  // Link Android/Resolved đã được giải mã signature và không bị lỗi 403 được ưu tiên cao nhất
-  if (meta.resolved || url.includes('c=ANDROID')) score += 20000000;
-  if (item.kind === 'file') score += 5000000;
+  // Ưu tiên link Android đã giải mã, kế đến là progressive có tiếng rồi mới đến adaptive chỉ hình
+  if (meta.resolved || url.includes('c=ANDROID')) score += 100000000;
+  if (!meta.isAdaptive && (item.kind === 'file' || meta.isAdaptive === false)) score += 50000000;
   const h = Number(meta.height) || Number(item.height) || 0;
-  if (h > 0) score += h * 10000;
-  const qMatch = String(meta.quality || '').match(/([0-9]{3,4})p/);
-  if (qMatch) score += Number(qMatch[1]) * 10000;
+  if (h > 0) {
+    score += h * 10000;
+  } else {
+    const qMatch = String(meta.quality || '').match(/([0-9]{3,4})p/);
+    if (qMatch) score += Number(qMatch[1]) * 10000;
+  }
   return score;
 }
 
@@ -58,6 +61,7 @@ export function filterAndDedupe(items, isYtTab) {
         existing.variants = [{
           url: existing.url,
           label: existing.label,
+          kind: existing.kind,
           ytMeta: existing.ytMeta,
           score: getYtScore(existing),
         }];
@@ -68,6 +72,7 @@ export function filterAndDedupe(items, isYtTab) {
           existing.variants.push({
             url: item.url,
             label: item.label,
+            kind: item.kind,
             ytMeta: item.ytMeta,
             score: getYtScore(item),
           });
@@ -81,6 +86,7 @@ export function filterAndDedupe(items, isYtTab) {
       if (best) {
         existing.url = best.url;
         existing.label = best.label || existing.label;
+        if (best.kind) existing.kind = best.kind;
         if (best.ytMeta) existing.ytMeta = best.ytMeta;
       }
 
@@ -92,6 +98,7 @@ export function filterAndDedupe(items, isYtTab) {
         item.variants = [{
           url: item.url,
           label: item.label,
+          kind: item.kind,
           ytMeta: item.ytMeta,
           score: getYtScore(item),
         }];
@@ -112,33 +119,63 @@ export function parseItemInfo(item) {
 
   const rawVariants = Array.isArray(item.variants) && item.variants.length > 0
     ? item.variants
-    : [{ url: item.url, label: item.label, ytMeta: item.ytMeta }];
+    : [{ url: item.url, label: item.label, kind: item.kind, ytMeta: item.ytMeta }];
 
-  const variants = [];
+  const parsedVariants = [];
   const seenUrls = new Set();
   for (const v of rawVariants) {
     if (!v || !v.url || seenUrls.has(v.url) || v.url.includes('sabr=1')) continue;
     seenUrls.add(v.url);
     const m = v.ytMeta || item.ytMeta || {};
+    const isAudio = !!m.isAudio;
+    const isAdaptive = m.isAdaptive != null ? !!m.isAdaptive : (v.kind === 'yt-adaptive');
+    const mimeType = m.mimeType || '';
+    const contentLength = m.contentLength || v.contentLength || null;
+
     let q = m.quality;
     if (!q) {
-      if (m.isAudio) q = 'Audio';
+      if (isAudio) q = 'Audio';
       else if (m.height > 0) q = `${m.height}p`;
-      else if (item.kind === 'file') q = 'MP4';
+      else if (!isAdaptive) q = 'MP4';
       else q = 'Adaptive';
     } else if (/^[0-9]+$/.test(q)) {
       q += 'p';
     }
+
+    // Gắn nhãn rõ loại luồng: Audio (M4A/WebM) hoặc (Chỉ hình) cho adaptive video-only
+    if (isAudio) {
+      const audioExt = /audio\/mp4|mp4a/i.test(mimeType) ? 'M4A' : 'WebM';
+      q = `Audio (${audioExt})`;
+    } else if (isAdaptive && !/chỉ hình/i.test(q)) {
+      q += ' (Chỉ hình)';
+    }
     if (m.isLive && !q.includes('Live')) q += ' • Live';
 
-    variants.push({
+    const score = getYtScore({ ...v, kind: v.kind || (isAdaptive ? 'yt-adaptive' : 'file'), ytMeta: m });
+    parsedVariants.push({
       url: v.url,
       quality: q,
-      score: v.score || getYtScore(v),
+      label: v.label || m.label || `YT ${q}`,
+      score,
+      contentLength,
+      isAdaptive,
+      isAudio,
+      mimeType,
+      ytMeta: { ...m, quality: q, isAdaptive, isAudio, mimeType, contentLength },
     });
   }
 
-  variants.sort((a, b) => b.score - a.score);
+  parsedVariants.sort((a, b) => b.score - a.score);
+
+  // Khử trùng lặp nhiều codec cùng chất lượng, giữ bản điểm cao nhất (ưu tiên MP4)
+  const variants = [];
+  const seenQuality = new Set();
+  for (const v of parsedVariants) {
+    const qKey = v.isAudio ? 'audio' : `${v.isAdaptive ? 'adp' : 'prg'}:${v.quality.toLowerCase()}`;
+    if (seenQuality.has(qKey)) continue;
+    seenQuality.add(qKey);
+    variants.push(v);
+  }
 
   const quality = variants[0] ? variants[0].quality : 'HD';
 

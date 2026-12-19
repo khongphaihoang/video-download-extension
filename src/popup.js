@@ -226,7 +226,8 @@ export function detectQuality(item) {
       const decoded = atob(efg.replace(/_/g, '/').replace(/-/g, '+'));
       const parsed = JSON.parse(decoded);
       const vtag = String(parsed.vencode_tag || '').toLowerCase();
-      const vMatch = vtag.match(/(?:c[0-9]+\.)?([0-9]{3,4})/i) || vtag.match(/([0-9]{3,4})p/i);
+      // Khớp chính xác độ phân giải chuẩn, tránh nhầm 'h264' thành '264p'
+      const vMatch = vtag.match(/(?:^|[_.-])(2160|1440|1080|720|540|480|360|240)p?(?:$|[_.-])/i);
       if (vMatch) {
         const p = Number(vMatch[1]);
         return p >= 720 ? `HD ${p}p` : `SD ${p}p`;
@@ -269,7 +270,11 @@ function getFilename(item, info) {
   if (item.ytMeta && item.ytMeta.title) {
     const safeTitle = item.ytMeta.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim();
     const ytQuality = item.ytMeta.quality || '';
-    const ytExt = item.ytMeta.isAudio ? '.webm' : '.mp4';
+    const ytMime = item.ytMeta.mimeType || item.mimeType || '';
+    // Phân biệt đuôi .m4a và .webm cho luồng audio đồng bộ với ytb/background.js
+    const ytExt = item.ytMeta.isAudio
+      ? (/audio\/mp4|mp4a/i.test(ytMime) ? '.m4a' : '.webm')
+      : '.mp4';
     return safeTitle + (ytQuality ? ' [' + ytQuality + ']' : '') + ytExt;
   }
   if (info.shortcode) {
@@ -348,6 +353,7 @@ function parseItemInfo(item) {
     variants = info.variants;
   } else if (Array.isArray(item.variants) && item.variants.length > 0) {
     variants = item.variants.map((v) => ({
+      ...v,
       url: v.url,
       quality: v.quality || detectQuality(v),
       score: v.score || 0,
@@ -359,16 +365,19 @@ function parseItemInfo(item) {
       quality: info.quality || detectQuality(item),
       score: 1,
       contentLength: item.contentLength || (item.ytMeta && item.ytMeta.contentLength) || null,
+      mimeType: item.mimeType || (item.ytMeta && item.ytMeta.mimeType) || null,
+      ytMeta: item.ytMeta || null,
     }];
   }
 
-  // Khử trùng variants
+  // Khử trùng variants (giữ lại đầy đủ metadata của variant như label, isAdaptive, isAudio, mimeType, ytMeta)
   const uniqueVariants = [];
   const seenUrls = new Set();
   for (const v of variants) {
     if (!v || !v.url || seenUrls.has(v.url)) continue;
     seenUrls.add(v.url);
     uniqueVariants.push({
+      ...v,
       url: v.url,
       quality: v.quality || detectQuality(v),
       score: v.score || 0,
@@ -400,8 +409,22 @@ function getItemKey(item) {
 
 function matchYtVideoCode(url) {
   if (!url) return null;
-  const m = url.match(/(?:watch\?v=|shorts\/|live\/|embed\/|\.be\/)([A-Za-z0-9_-]{11})/i);
-  return m ? m[1] : null;
+  try {
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase();
+    // Chỉ nhận domain YouTube để tránh cắt nhầm ID của Facebook Watch (?v=...)
+    if (host === 'youtu.be') {
+      const seg = u.pathname.replace(/^\/+/, '').split('/')[0];
+      return /^[A-Za-z0-9_-]{11}$/.test(seg) ? seg : null;
+    }
+    if (!/^(?:www\.|m\.|music\.)?youtube\.com$/i.test(host)) return null;
+    const vParam = u.searchParams.get('v');
+    if (vParam && /^[A-Za-z0-9_-]{11}$/.test(vParam)) return vParam;
+    const m = u.pathname.match(/^\/(?:shorts|live|embed|v)\/([A-Za-z0-9_-]{11})(?:\/|$)/i);
+    return m ? m[1] : null;
+  } catch {
+    return null;
+  }
 }
 
 function isSingleVideoPage(url) {
@@ -410,7 +433,7 @@ function isSingleVideoPage(url) {
     || /[?&]v=[0-9]+/i.test(url)
     || /youtube\.com\/watch/i.test(url)
     || /youtube\.com\/shorts/i.test(url)
-    || /instagram\.com\/(?:p|reel|reels)\//i.test(url)
+    || /instagram\.com\/(?:[^/?#]+\/)?(?:p|reel|reels|tv|stories)\//i.test(url)
     || /tiktok\.com\/.*\/video\//i.test(url)
     || /tiktok\.com\/.*\/v\//i.test(url)
     || /tiktok\.com\/.*\/photo\//i.test(url)
@@ -563,7 +586,7 @@ function render() {
   // Ở tab "⚡ Đang xem" CHỈ hiển thị đúng video đang xem, không lẫn các video khác được prefetch ngầm
   const otherItems = isAllFilter
     ? displayItems.filter((it) => it !== heroItem)
-    : (kindFilter === 'current' ? [] : allItems.filter((it) => it !== heroItem));
+    : (kindFilter === 'current' ? [] : displayItems.filter((it) => it !== heroItem));
 
   // Render Hero Card
   el.heroCardWrap.innerHTML = '';
@@ -610,6 +633,7 @@ function renderHeroCard(item, autoPreview = false) {
     currentSelection = {
       variantUrl: initialVariant ? initialVariant.url : item.url,
       quality: initialVariant ? initialVariant.quality : info.quality,
+      variant: initialVariant || null,
       isHq: false,
       hqHeight: null,
     };
@@ -735,6 +759,7 @@ function renderHeroCard(item, autoPreview = false) {
       currentSelection.isHq = false;
       currentSelection.variantUrl = v.url;
       currentSelection.quality = v.quality;
+      currentSelection.variant = v;
       currentSelection.hqHeight = null;
       selectedQualityMap.set(itemKey, currentSelection);
 
@@ -774,6 +799,11 @@ function renderHeroCard(item, autoPreview = false) {
       hqSelect.appendChild(opt);
     });
 
+    // Khôi phục lựa chọn HQ sau khi giao diện render lại
+    if (currentSelection.isHq && currentSelection.hqHeight) {
+      hqSelect.value = String(currentSelection.hqHeight);
+    }
+
     hqSelect.addEventListener('change', () => {
       if (hqSelect.value) {
         currentSelection.isHq = true;
@@ -787,6 +817,7 @@ function renderHeroCard(item, autoPreview = false) {
         if (info.variants && info.variants[0]) {
           currentSelection.variantUrl = info.variants[0].url;
           currentSelection.quality = info.variants[0].quality;
+          currentSelection.variant = info.variants[0];
         }
       }
       updateCtaLabel();
@@ -804,8 +835,10 @@ function renderHeroCard(item, autoPreview = false) {
       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
       <polyline points="14 2 14 8 20 8"></polyline>
     </svg>
-    <span>${info.filename}</span>
   `;
+  const fileNameSpan = document.createElement('span');
+  fileNameSpan.textContent = info.filename;
+  fileNameRow.appendChild(fileNameSpan);
 
   // 5. Preview Player Container
   const playerWrap = document.createElement('div');
@@ -818,6 +851,43 @@ function renderHeroCard(item, autoPreview = false) {
   const btnCta = document.createElement('button');
   btnCta.className = 'btn-cta-main';
 
+  // Dựng bản sao item đã cập nhật url/ytMeta/mimeType theo variant đang chọn
+  function buildSelectedItem() {
+    if (currentSelection.isHq && item.ytMeta) {
+      return {
+        ...item,
+        mimeType: 'video/mp4',
+        ytMeta: {
+          ...item.ytMeta,
+          isAudio: false,
+          mimeType: 'video/mp4',
+          quality: currentSelection.hqHeight ? `${currentSelection.hqHeight}p` : (item.ytMeta.quality || ''),
+        },
+      };
+    }
+    const chosenVar = currentSelection.variant
+      || (info.variants || []).find((v) => v.url === currentSelection.variantUrl)
+      || null;
+    const mergedYtMeta = chosenVar && chosenVar.ytMeta
+      ? { ...(item.ytMeta || {}), ...chosenVar.ytMeta }
+      : (item.ytMeta
+        ? {
+          ...item.ytMeta,
+          ...(chosenVar && typeof chosenVar.isAudio === 'boolean' ? { isAudio: chosenVar.isAudio } : {}),
+          ...(chosenVar && typeof chosenVar.isAdaptive === 'boolean' ? { isAdaptive: chosenVar.isAdaptive } : {}),
+          ...(chosenVar && chosenVar.mimeType ? { mimeType: chosenVar.mimeType } : {}),
+          ...(chosenVar && chosenVar.quality ? { quality: chosenVar.quality } : {}),
+        }
+        : null);
+    return {
+      ...item,
+      url: currentSelection.variantUrl || item.url,
+      label: (chosenVar && chosenVar.label) || currentSelection.quality || item.label,
+      mimeType: (chosenVar && chosenVar.mimeType) || item.mimeType || null,
+      ytMeta: mergedYtMeta,
+    };
+  }
+
   function updateCtaLabel() {
     const qShort = currentSelection.quality.replace(/^(HD|SD)\s*/i, '').replace(/\s*✓\s*$/, '').trim();
     btnCta.innerHTML = `
@@ -828,6 +898,8 @@ function renderHeroCard(item, autoPreview = false) {
       </svg>
       Tải xuống (${qShort || 'Video'})
     `;
+    // Đồng bộ tên file hiển thị với variant / chế độ HQ đang chọn
+    fileNameSpan.textContent = getFilename(buildSelectedItem(), info);
   }
   updateCtaLabel();
 
@@ -840,13 +912,8 @@ function renderHeroCard(item, autoPreview = false) {
       const watchUrl = `https://www.youtube.com/watch?v=${info.videoId}`;
       await runHqDownload(watchUrl, currentSelection.hqHeight, btnCta);
     } else {
-      // Tải trực tiếp
-      const targetItem = {
-        ...item,
-        url: currentSelection.variantUrl || item.url,
-        label: currentSelection.quality || item.label,
-      };
-      await runDownload([targetItem], btnCta);
+      // Tải trực tiếp: gửi item đã cập nhật ytMeta và mimeType theo variant được chọn
+      await runDownload([buildSelectedItem()], btnCta);
     }
   });
 
@@ -1107,33 +1174,46 @@ async function runDownload(items, button) {
   }
   setStatus(`Đang xử lý ${items.length} file tải về…`, 'ok', 3000);
 
-  const res = await chrome.runtime.sendMessage({
-    type: 'popup:download',
-    tabId,
-    items: items.map((i) => ({
-      url: i.url,
-      code: i.code || null,
-      title: i.title || null,
-      ytMeta: i.ytMeta || null,
-      pageUrl: i.pageUrl || null,
-      pageTitle: i.pageTitle || null,
-    })),
-  });
+  let res = null;
+  try {
+    res = await chrome.runtime.sendMessage({
+      type: 'popup:download',
+      tabId,
+      items: items.map((i) => ({
+        url: i.url,
+        code: i.code || null,
+        title: i.title || null,
+        author: i.author || null,
+        mimeType: i.mimeType || null,
+        variants: Array.isArray(i.variants) ? i.variants : null,
+        ytMeta: i.ytMeta || null,
+        pageUrl: i.pageUrl || null,
+        pageTitle: i.pageTitle || null,
+      })),
+    });
+  } catch (err) {
+    if (button) {
+      button.classList.add('is-error');
+      button.innerHTML = '⚠️ Lỗi tải — Thử lại';
+    }
+    setStatus(cleanUserError((err && err.message) || err || 'Không gửi được lệnh tải'), 'err', 5000);
+    return;
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.classList.remove('is-downloading');
+    }
+  }
 
   const ids = ((res && res.results) || []).map((r) => r.id).filter(Boolean);
   const failed = ((res && res.results) || []).filter((r) => !r.ok);
-
-  if (button) {
-    button.disabled = false;
-    button.classList.remove('is-downloading');
-  }
 
   if (!ids.length) {
     if (button) {
       button.classList.add('is-error');
       button.innerHTML = '⚠️ Lỗi tải — Thử lại';
     }
-    const errMsg = failed[0] ? cleanUserError(failed[0].error) : 'Không gửi được lệnh tải';
+    const errMsg = failed[0] ? cleanUserError(failed[0].error) : (res && res.error ? cleanUserError(res.error) : 'Không gửi được lệnh tải');
     setStatus(errMsg, 'err', 5000);
     return;
   }
@@ -1158,7 +1238,8 @@ async function runDownload(items, button) {
     try {
       const numericIds = ids.filter((id) => typeof id === 'number');
       if (numericIds.length > 0) {
-        const found = await chrome.downloads.search({ id: numericIds });
+        // chrome.downloads.search chỉ nhận id là số nguyên đơn, phải truy vấn từng id
+        const found = (await Promise.all(numericIds.map((id) => chrome.downloads.search({ id })))).flat();
         const bad = found.filter((f) => {
           if (f.state === 'interrupted') return true;
           if (f.state === 'complete' && f.mime && f.mime.includes('text/html')) return true;
@@ -1209,79 +1290,81 @@ async function runHqDownload(watchUrl, height, button) {
   }
   setStatus('Đang kiểm tra Native Host…', 'ok', 2000);
 
-  const ping = await chrome.runtime.sendMessage({ type: 'popup:hq-ping' });
-  if (!ping || !ping.ok) {
+  try {
+    const ping = await chrome.runtime.sendMessage({ type: 'popup:hq-ping' });
+    if (!ping || !ping.ok) {
+      if (button) {
+        button.classList.add('is-error');
+        button.innerHTML = '⚠️ Lỗi kết nối';
+      }
+      setStatus(cleanUserError((ping && ping.error) || 'Không liên lạc được Native Host'), 'err', 5000);
+      return;
+    }
+
+    if (!ping.ytdlp) {
+      if (button) {
+        button.classList.add('is-error');
+        button.innerHTML = '⚠️ Thiếu yt-dlp';
+      }
+      setStatus('Chưa cài yt-dlp trên máy: winget install yt-dlp.yt-dlp', 'err', 6000);
+      return;
+    }
+
+    if (!ping.ffmpeg) {
+      if (button) {
+        button.classList.add('is-error');
+        button.innerHTML = '⚠️ Thiếu ffmpeg';
+      }
+      setStatus('Chưa cài ffmpeg trên máy: winget install Gyan.FFmpeg', 'err', 6000);
+      return;
+    }
+
     if (button) {
-      button.disabled = false;
-      button.classList.remove('is-downloading');
-      button.classList.add('is-error');
-      button.innerHTML = '⚠️ Lỗi kết nối';
+      button.innerHTML = '<span class="spinner"></span> Đang tải 0%…';
     }
-    setStatus(cleanUserError((ping && ping.error) || 'Không liên lạc được Native Host'), 'err', 5000);
-    return;
-  }
+    setStatus('Đang tải và ghép video bằng yt-dlp + ffmpeg…', 'ok', 0);
 
-  if (!ping.ytdlp) {
-    if (button) {
-      button.disabled = false;
-      button.classList.remove('is-downloading');
-      button.classList.add('is-error');
-      button.innerHTML = '⚠️ Thiếu yt-dlp';
+    hqProgressHandlers.set(watchUrl, (m) => {
+      if (m.percent != null && button) {
+        button.innerHTML = `<span class="spinner"></span> Đang tải ${Math.round(m.percent)}%`;
+      }
+      const percentStr = m.percent != null ? m.percent.toFixed(1) + '%' : '';
+      const speedStr = m.speed || '';
+      const etaStr = m.eta ? '· còn ' + m.eta : '';
+      setStatus(`yt-dlp: ${percentStr} ${speedStr} ${etaStr}`, 'ok', 0);
+    });
+
+    const res = await chrome.runtime.sendMessage({ type: 'popup:hq-download', url: watchUrl, height });
+
+    if (res && res.ok) {
+      if (button) {
+        button.classList.add('is-success');
+        button.innerHTML = '✓ Đã lưu video!';
+        setTimeout(() => {
+          button.classList.remove('is-success');
+          render();
+        }, 3000);
+      }
+      setStatus('Đã lưu file: ' + res.file, 'ok', 5000);
+    } else {
+      if (button) {
+        button.classList.add('is-error');
+        button.innerHTML = '⚠️ Lỗi tải — Thử lại';
+      }
+      setStatus(cleanUserError((res && res.error) || 'Quá trình tải thất bại'), 'err', 5000);
     }
-    setStatus('Chưa cài yt-dlp trên máy: winget install yt-dlp.yt-dlp', 'err', 6000);
-    return;
-  }
-
-  if (!ping.ffmpeg) {
-    if (button) {
-      button.disabled = false;
-      button.classList.remove('is-downloading');
-      button.classList.add('is-error');
-      button.innerHTML = '⚠️ Thiếu ffmpeg';
-    }
-    setStatus('Chưa cài ffmpeg trên máy: winget install Gyan.FFmpeg', 'err', 6000);
-    return;
-  }
-
-  if (button) {
-    button.innerHTML = '<span class="spinner"></span> Đang tải 0%…';
-  }
-  setStatus('Đang tải và ghép video bằng yt-dlp + ffmpeg…', 'ok', 0);
-
-  hqProgressHandlers.set(watchUrl, (m) => {
-    if (m.percent != null && button) {
-      button.innerHTML = `<span class="spinner"></span> Đang tải ${Math.round(m.percent)}%`;
-    }
-    const percentStr = m.percent != null ? m.percent.toFixed(1) + '%' : '';
-    const speedStr = m.speed || '';
-    const etaStr = m.eta ? '· còn ' + m.eta : '';
-    setStatus(`yt-dlp: ${percentStr} ${speedStr} ${etaStr}`, 'ok', 0);
-  });
-
-  const res = await chrome.runtime.sendMessage({ type: 'popup:hq-download', url: watchUrl, height });
-  hqProgressHandlers.delete(watchUrl);
-
-  if (button) {
-    button.disabled = false;
-    button.classList.remove('is-downloading');
-  }
-
-  if (res && res.ok) {
-    if (button) {
-      button.classList.add('is-success');
-      button.innerHTML = '✓ Đã lưu video!';
-      setTimeout(() => {
-        button.classList.remove('is-success');
-        render();
-      }, 3000);
-    }
-    setStatus('Đã lưu file: ' + res.file, 'ok', 5000);
-  } else {
+  } catch (err) {
     if (button) {
       button.classList.add('is-error');
       button.innerHTML = '⚠️ Lỗi tải — Thử lại';
     }
-    setStatus(cleanUserError((res && res.error) || 'Quá trình tải thất bại'), 'err', 5000);
+    setStatus(cleanUserError((err && err.message) || err || 'Quá trình tải thất bại'), 'err', 5000);
+  } finally {
+    hqProgressHandlers.delete(watchUrl);
+    if (button) {
+      button.disabled = false;
+      button.classList.remove('is-downloading');
+    }
   }
 }
 
@@ -1324,6 +1407,7 @@ async function load() {
   const currentTabCode = matchYtVideoCode(currentTabUrl)
     || (fb.matchVideoCode && fb.matchVideoCode(currentTabUrl))
     || (tiktok.matchVideoCode && tiktok.matchVideoCode(currentTabUrl))
+    || (ig.matchVideoCode && ig.matchVideoCode(currentTabUrl))
     || (x.matchVideoCode && x.matchVideoCode(currentTabUrl))
     || null;
 
@@ -1499,6 +1583,9 @@ async function runDiag() {
 
 async function triggerRescan() {
   if (tabId == null) return;
+  // Reset trạng thái xem thử để load() sau khi quét sâu không bị chặn
+  activePreviewUrl = null;
+  hasPendingReload = false;
   isDetecting = true;
   render();
   setStatus('Đang quét sâu lại trang…', 'ok', 2000);
@@ -1520,6 +1607,8 @@ if (el.btnEmptyRescan) el.btnEmptyRescan.addEventListener('click', triggerRescan
 if (el.clear) {
   el.clear.addEventListener('click', async () => {
     if (tabId == null) return;
+    activePreviewUrl = null;
+    hasPendingReload = false;
     await chrome.runtime.sendMessage({ type: 'popup:clear', tabId });
     allItems = [];
     selectedQualityMap.clear();
@@ -1674,13 +1763,14 @@ if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged)
 
 // Runtime messages
 if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, sender) => {
     if (msg && msg.type === 'hq:progress') {
       const h = hqProgressHandlers.get(msg.url);
       if (h) h(msg);
       return;
     }
     if (msg && msg.type === 'tab:url-changed' && msg.url) {
+      if (sender && sender.tab && tabId != null && sender.tab.id !== tabId) return;
       currentTabUrl = msg.url;
       load();
     }

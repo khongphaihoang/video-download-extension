@@ -1508,6 +1508,12 @@ body {
   color: #f87171;
 }
 
+.status-toast.warn {
+  border-color: rgba(245, 158, 11, 0.4);
+  background: var(--warn-tint);
+  color: var(--warn);
+}
+
 /* ---------------------------------------------------- Buttons Utility */
 
 .btn {

@@ -8,6 +8,8 @@
   window.__VG_CONTENT_MODULES__ = window.__VG_CONTENT_MODULES__ || {};
 
   const seenNodes = new WeakSet();
+  const TIKTOK_CDN_HOST_RE = /(^|\.)(tiktokcdn\.com|tiktokcdn-us\.com|tiktokcdn-eu\.com|tiktokv\.com|tiktokv\.us|tiktokv\.eu|byteoversea\.com|ibytedtos\.com|(v[0-9]+[^.]*|webapp[^.]*)(?:\.[^.]+)*\.tiktok\.com)$/i;
+  const TIKTOK_ANY_HOST_RE = /(^|\.)(tiktok\.com|tiktokcdn\.com|tiktokcdn-us\.com|tiktokcdn-eu\.com|tiktokv\.com|tiktokv\.us|tiktokv\.eu|byteoversea\.com|ibytedtos\.com)$/i;
 
   function isTikTokPage() {
     return /(^|\.)tiktok\.com$/i.test(location.hostname);
@@ -59,28 +61,28 @@
       }
     }
 
-    // 1. downloadAddr / download_addr
-    addFromTarget(videoObj.downloadAddr, 4, 'download');
-    addFromTarget(videoObj.download_addr, 4, 'download');
-
-    // 2. playAddr / play_addr / playUrl / play_url
-    addFromTarget(videoObj.playAddr, 2, 'play');
-    addFromTarget(videoObj.play_addr, 2, 'play');
-    addFromTarget(videoObj.playUrl, 2, 'play');
-    addFromTarget(videoObj.play_url, 2, 'play');
-
-    // 3. bitrateInfo / bitrate_info
+    // 1. bitrateInfo / bitrate_info (ưu tiên cao nhất: nét, không watermark, ít bị 403)
     const bitrates = videoObj.bitrateInfo || videoObj.bitrate_info || videoObj.BitrateInfo;
     if (Array.isArray(bitrates)) {
       for (const b of bitrates) {
         if (!b) continue;
         const br = Number(b.Bitrate || b.bitrate || b.bit_rate) || 1000;
-        const rank = 2 + (br / 1000000);
+        const rank = 4 + (br / 1000000);
         const label = b.GearName || b.gear_name || 'bitrate';
         const target = b.PlayAddr || b.playAddr || b.play_addr;
         addFromTarget(target, rank, label);
       }
     }
+
+    // 2. playAddr / play_addr / playUrl / play_url (luồng phát trực tiếp, không watermark)
+    addFromTarget(videoObj.playAddr, 4, 'play');
+    addFromTarget(videoObj.play_addr, 4, 'play');
+    addFromTarget(videoObj.playUrl, 4, 'play');
+    addFromTarget(videoObj.play_url, 4, 'play');
+
+    // 3. downloadAddr / download_addr (dự phòng vì thường có watermark và dễ bị 403)
+    addFromTarget(videoObj.downloadAddr, 2, 'download');
+    addFromTarget(videoObj.download_addr, 2, 'download');
     return urls;
   }
 
@@ -141,7 +143,7 @@
         return true;
       }
 
-      const isTtHost = /(^|\.)(tiktokcdn\.com|tiktokcdn-us\.com|byteoversea\.com|ibytedtos\.com|(v[0-9]+[^.]*|webapp[^.]*)\.tiktok\.com)$/i.test(host);
+      const isTtHost = TIKTOK_CDN_HOST_RE.test(host);
       const hasVideoPath = /\/(?:video\/tos|tos-[a-z0-9-]+|video\/mime|play|mp4|aweme\/v1\/play)/i.test(url)
         || /mime_type=video_mp4/i.test(url)
         || /\.(mp4|m4v|webm|mov)(\?|#|$)/i.test(url);
@@ -154,7 +156,13 @@
     },
 
     isRejected(url, FILE_RE) {
-      if (/(^|\.)(mssdk|analytics|log|mon)[^.]*\.tiktok\.com/i.test(url)) {
+      let host = '';
+      try { host = new URL(url).hostname; } catch { /* ignore */ }
+      // Chỉ áp dụng quy tắc từ chối của TikTok khi ở trang TikTok hoặc host thuộc TikTok
+      if (!isTikTokPage() && !TIKTOK_ANY_HOST_RE.test(host)) {
+        return null;
+      }
+      if (/(^|\.)(mssdk|analytics|log|mon|webcast|snssdk)[^.]*\.tiktok\.com$/i.test(host)) {
         return { reject: true, reason: 'TikTok Telemetry/API' };
       }
       if (/\/(?:web\/(?:common|report|resource)|api\/|node-webapp\/|tiktok\/v1\/|community_notes\/|global-footer\/)/i.test(url)) {
@@ -224,14 +232,20 @@
 
       // 2. Quét regex trực tiếp nếu không parse được JSON
       if (t.includes('playAddr') || t.includes('downloadAddr') || t.includes('video/tos') || t.includes('tos-')) {
+        // Trên trang video đơn lẻ, chỉ quét script có chứa đúng videoId để tránh lẫn video gợi ý và trùng item
+        if (currentVideoId && !t.includes(currentVideoId)) return;
         const re = /"(?:playAddr|downloadAddr)"\s*:\s*"([^"]{20,4000})"/g;
         let m;
         while ((m = re.exec(t)) !== null) {
           const url = unescapeJson(m[1]);
           if (/^https?:\/\//i.test(url)) {
-            if (addFn(url, 'tt-json', { label: 'TikTok Video' })) {
+            const extra = currentVideoId
+              ? { label: 'Đang phát', isCurrent: true, code: currentVideoId, pageUrl: location.href }
+              : { label: 'TikTok Video' };
+            if (addFn(url, 'tt-json', extra)) {
               if (bumpStat) bumpStat('dom');
             }
+            if (currentVideoId) break;
           }
         }
       }

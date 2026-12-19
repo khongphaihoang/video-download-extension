@@ -64,11 +64,6 @@
       if (dimMatch) {
         width = Number(dimMatch[1]);
         height = Number(dimMatch[2]);
-        // Xoay chiều dọc nếu video quay dọc (width < height)
-        if (width > height) {
-          const temp = width;
-          // height là chiều phân giải dọc chuẩn (ví dụ 720p, 1080p)
-        }
       }
 
       let quality = 'MP4';
@@ -159,33 +154,31 @@
   /**
    * Quét và trích xuất thông tin video từ một node JSON tweet của X
    */
-  function scanNodeForTweetVideos(node, targetTweetId, ctx) {
+  function scanNodeForTweetVideos(node, targetTweetId, ctx, seenVideoInfos) {
     if (!node || typeof node !== 'object') return;
 
-    // Tìm node tweet có thể chứa video_info
+    // Chỉ nhận node tweet cha (tránh xử lý lặp node con media.video_info gây nhầm mediaId thành tweetId)
     let tweetObj = null;
     let legacyObj = null;
 
-    if (node.tweet && typeof node.tweet === 'object') {
+    if (node.tweet && typeof node.tweet === 'object' && node.tweet.legacy) {
       tweetObj = node.tweet;
-      legacyObj = node.tweet.legacy || node.tweet;
+      legacyObj = node.tweet.legacy;
     } else if (node.legacy && typeof node.legacy === 'object') {
       tweetObj = node;
       legacyObj = node.legacy;
-    } else if (node.video_info || (node.extended_entities && node.extended_entities.media)) {
+    } else if (node.extended_entities && Array.isArray(node.extended_entities.media)) {
       tweetObj = node;
       legacyObj = node;
     }
 
-    if (!tweetObj && !legacyObj) return;
+    if (!tweetObj || !legacyObj) return;
 
-    // Tìm media list
-    const mediaList = legacyObj?.extended_entities?.media
-      || tweetObj?.extended_entities?.media
-      || node?.extended_entities?.media
-      || (node.video_info ? [node] : []);
-
+    const mediaList = legacyObj?.extended_entities?.media || tweetObj?.extended_entities?.media;
     if (!Array.isArray(mediaList) || mediaList.length === 0) return;
+
+    const videoMediaList = mediaList.filter((m) => m && m.video_info);
+    if (videoMediaList.length === 0) return;
 
     // Trích xuất metadata bài viết
     const tweetId = legacyObj?.id_str || tweetObj?.rest_id || node?.id_str || node?.rest_id;
@@ -208,17 +201,24 @@
       else if (screenName) author = `@${screenName}`;
     }
 
-    for (const m of mediaList) {
-      if (!m || !m.video_info) continue;
+    const hasMultipleVideos = videoMediaList.length > 1;
+    videoMediaList.forEach((m, idx) => {
+      // Đánh dấu video_info đã xử lý ở node tweet cha (có đầy đủ author/title) để bỏ qua ở node legacy con
+      if (seenVideoInfos && seenVideoInfos.has(m.video_info)) return;
+      if (seenVideoInfos) seenVideoInfos.add(m.video_info);
+
       const type = m.type; // 'video' hoặc 'animated_gif'
       const poster = m.media_url_https || m.media_url || null;
       const duration = m.video_info.duration_millis ? m.video_info.duration_millis / 1000 : null;
 
       const variants = extractVariantsFromVideoInfo(m.video_info);
-      if (variants.length === 0) continue;
+      if (variants.length === 0) return;
 
       const bestVariant = variants[0];
-      const videoCode = normalizedId || m.id_str;
+      // Tách mã từng video khi một tweet chứa nhiều video để không ghi đè lẫn nhau
+      const videoCode = hasMultipleVideos && normalizedId
+        ? `${normalizedId}_${m.id_str || idx}`
+        : (normalizedId || m.id_str);
 
       recordPostVideo(videoCode, bestVariant.url, {
         variants,
@@ -227,8 +227,18 @@
         poster,
         duration,
       });
+      // Lưu thêm video đầu tiên theo tweetId gốc để resolve đúng khi mở URL /status/<tweetId>
+      if (hasMultipleVideos && normalizedId && idx === 0 && !postMap.has(postKey(normalizedId))) {
+        recordPostVideo(normalizedId, bestVariant.url, {
+          variants,
+          title: fullText,
+          author,
+          poster,
+          duration,
+        });
+      }
 
-      const isCurrent = !!(targetTweetId && videoCode && String(videoCode) === String(targetTweetId));
+      const isCurrent = !!(targetTweetId && normalizedId && String(normalizedId) === String(targetTweetId) && (!hasMultipleVideos || idx === 0));
 
       ctx.report(bestVariant.url, 'x-graphql', {
         isCurrent,
@@ -239,14 +249,15 @@
         poster,
         duration,
         variants,
-        pageUrl: videoCode ? `https://x.com/i/status/${videoCode}` : location.href,
+        pageUrl: normalizedId ? `https://x.com/i/status/${normalizedId}` : location.href,
       });
-    }
+    });
   }
 
   function scanDataTree(root, targetTweetId, ctx) {
     if (!root || typeof root !== 'object') return;
     const visited = new WeakSet();
+    const seenVideoInfos = new WeakSet();
     const stack = [root];
 
     while (stack.length > 0) {
@@ -254,7 +265,7 @@
       if (!current || typeof current !== 'object' || visited.has(current)) continue;
       visited.add(current);
 
-      scanNodeForTweetVideos(current, targetTweetId, ctx);
+      scanNodeForTweetVideos(current, targetTweetId, ctx, seenVideoInfos);
 
       if (Array.isArray(current)) {
         for (let i = 0; i < current.length; i++) {
@@ -314,6 +325,9 @@
   window.__VG_INJECT_MODULES__.x = {
     name: 'x',
 
+    isPage: isXPage,
+    matchPage: isXPage,
+
     init(ctx) {
       if (!isXPage()) return;
       scanPageData(ctx);
@@ -352,7 +366,8 @@
         || /\.(mp4|m4v|webm|mov|m3u8)(\?|#|$)/i.test(url);
 
       const isVideo = isVideoCdn && hasVideoPath;
-      return { isVideo, allow: isVideo };
+      // Không trả allow: false để tránh chặn các video nhúng từ nguồn khác trên X
+      return { isVideo };
     },
 
     decorateCandidate(url, via, meta) {
@@ -406,10 +421,11 @@
       }
 
       const targetTweetId = xTweetIdFromUrl(location.href);
+      const seenVideoInfos = new WeakSet();
 
       if (ctx.eachResponseObject) {
         ctx.eachResponseObject(text, (record) => {
-          scanNodeForTweetVideos(record, targetTweetId, ctx);
+          scanNodeForTweetVideos(record, targetTweetId, ctx, seenVideoInfos);
         });
       } else {
         try {
@@ -499,6 +515,7 @@
     },
 
     handleActivePlay(href, ctx) {
+      if (!isXPage()) return false;
       const code = xTweetIdFromUrl(href);
       if (code) {
         const entry = postMap.get(postKey(code));
@@ -522,6 +539,7 @@
     },
 
     resolveVideo(code, pageUrl, title, ctx) {
+      if (!isXPage()) return false;
       scanPageData(ctx);
       const targetCode = code || (pageUrl && xTweetIdFromUrl(pageUrl));
       if (!targetCode) return false;
@@ -545,6 +563,7 @@
     },
 
     onUrlChange(href, ctx) {
+      if (!isXPage()) return;
       scanPageData(ctx);
     },
 

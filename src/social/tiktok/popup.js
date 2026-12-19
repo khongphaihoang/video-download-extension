@@ -2,6 +2,9 @@
  * src/social/tiktok/popup.js — Logic hiển thị và định dạng TikTok trong Popup.
  */
 
+const TIKTOK_CDN_HOST_RE = /(^|\.)(tiktokcdn\.com|tiktokcdn-us\.com|tiktokcdn-eu\.com|tiktokv\.com|tiktokv\.us|tiktokv\.eu|byteoversea\.com|ibytedtos\.com|(v[0-9]+[^.]*|webapp[^.]*)(?:\.[^.]+)*\.tiktok\.com)$/i;
+const TIKTOK_ANY_HOST_RE = /(^|\.)(tiktok\.com|tiktokcdn\.com|tiktokcdn-us\.com|tiktokcdn-eu\.com|tiktokv\.com|tiktokv\.us|tiktokv\.eu|byteoversea\.com|ibytedtos\.com)$/i;
+
 export function isTikTokTab(tabUrl) {
   try {
     return /(^|\.)tiktok\.com$/i.test(new URL(tabUrl).hostname);
@@ -26,7 +29,7 @@ export function isTikTokItem(item) {
     if (/\/(?:web\/(?:common|report|resource)|api\/|node-webapp\/|tiktok\/v1\/|community_notes\/|global-footer\/)/i.test(media.pathname)) {
       return false;
     }
-    const isTtHost = /(^|\.)(tiktokcdn\.com|tiktokcdn-us\.com|byteoversea\.com|ibytedtos\.com|(v[0-9]+[^.]*|webapp[^.]*)\.tiktok\.com)$/i.test(host);
+    const isTtHost = TIKTOK_CDN_HOST_RE.test(host);
     const hasVideoSig = /\.(mp4|m4v|webm|mov)(\?|#|$)/i.test(item.url)
       || /\/(?:video\/tos|tos-[a-z0-9-]+|video\/mime|play|mp4|aweme\/v1\/play)/i.test(media.pathname)
       || /mime_type=video_mp4/i.test(item.url);
@@ -67,16 +70,24 @@ export function parseItemInfo(item) {
 }
 
 export function filterAndDedupe(items, isTtTab) {
-  // Lọc bỏ avatar/thumbnail nhỏ hoặc asset không phải video
+  // Lọc bỏ avatar/thumbnail nhỏ hoặc asset không phải video (chỉ áp dụng cho ngữ cảnh/host TikTok)
   let list = items.filter((item) => {
     if (!item || !item.url) return false;
+    let host = item.host || '';
+    if (!host) {
+      try { host = new URL(item.url).hostname; } catch { /* ignore */ }
+    }
+    const isTtHost = TIKTOK_ANY_HOST_RE.test(host);
+    if (!isTtTab && !isTtHost) {
+      return true;
+    }
     if (/(\/tos-[^/]+-avt|~tplv-tiktok-shrink|\/avatar\/|~tplv-photomode|\.avif|\.webp|\.jpe?g|\.png)/i.test(item.url)) {
       return false;
     }
-    if (/(^|\.)(mssdk|analytics|log|mon)[^.]*\.tiktok\.com/i.test(item.host || '')) {
+    if (/(^|\.)(mssdk|analytics|log|mon|webcast|snssdk)[^.]*\.tiktok\.com$/i.test(host)) {
       return false;
     }
-    if (/\/(?:web\/(?:common|report|resource)|api\/|node-webapp\/|tiktok\/v1\/)/i.test(item.url)) {
+    if (/\/(?:web\/(?:common|report|resource)|api\/|node-webapp\/|tiktok\/v1\/|community_notes\/|global-footer\/)/i.test(item.url)) {
       return false;
     }
     if (isTtTab && !isTikTokItem(item)) {

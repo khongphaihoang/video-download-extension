@@ -7,7 +7,7 @@
 
   window.__VG_INJECT_MODULES__ = window.__VG_INJECT_MODULES__ || {};
 
-  const YT_HOST_RE = /^(www\.|m\.)?youtube\.com$/i;
+  const YT_HOST_RE = /^(www\.|m\.|music\.)?youtube\.com$/i;
 
   function isYouTubePage() {
     try {
@@ -160,9 +160,15 @@
         }),
       });
 
-      if (!res.ok) return;
+      if (!res.ok) {
+        resolvedIds.delete(videoId);
+        return;
+      }
       const data = await res.json();
-      if (data.playabilityStatus && data.playabilityStatus.status !== 'OK') return;
+      if (data.playabilityStatus && data.playabilityStatus.status !== 'OK') {
+        resolvedIds.delete(videoId);
+        return;
+      }
 
       const title = (data.videoDetails && data.videoDetails.title) || currentYtTitle || '';
       if (title && !currentYtTitle) currentYtTitle = title;
@@ -204,8 +210,12 @@
         };
         ytMap.set(videoId, entry);
         lastYtEntry = entry;
+      } else {
+        // Không có progressive format -> cho phép thử lại ở lần quét sau
+        resolvedIds.delete(videoId);
       }
     } catch (err) {
+      resolvedIds.delete(videoId);
       if (log) log.warn('Lỗi khi lấy luồng từ Innertube:', err);
     }
   }
@@ -312,24 +322,68 @@
       reportYt(fmt.url, 'yt-progressive', {
         label: 'YT ' + (fmt.qualityLabel || '?'),
         quality: fmt.qualityLabel || '',
-        mimeType: fmt.mimeType || '',
+        mimeType: fmt.mimeType || 'video/mp4',
         width: fmt.width || 0,
         height: fmt.height || 0,
+        contentLength: fmt.contentLength || '',
         title: title,
         videoId: videoId,
+        isAdaptive: false,
+        isAudio: false,
       });
     }
 
+    // Khử trùng lặp nhiều codec cùng độ phân giải trên adaptiveFormats (ưu tiên mp4/h264)
     const adaptive = sd.adaptiveFormats || [];
+    const bestVideoByRes = new Map();
+    let bestAudio = null;
+
+    const codecPriority = (mime) => {
+      const m = String(mime || '').toLowerCase();
+      if (m.includes('video/mp4') && m.includes('avc1')) return 4;
+      if (m.includes('video/mp4')) return 3;
+      if (m.includes('video/webm') && m.includes('vp9')) return 2;
+      return 1;
+    };
+
     for (const fmt of adaptive) {
-      if (!fmt.url) continue;
-      const isAudio = fmt.mimeType && fmt.mimeType.startsWith('audio/');
+      if (!fmt || !fmt.url) continue;
+      const isAudio = !!(fmt.mimeType && fmt.mimeType.startsWith('audio/'));
+      if (isAudio) {
+        const isMp4Audio = /audio\/mp4/i.test(fmt.mimeType || '');
+        const bestIsMp4 = bestAudio && /audio\/mp4/i.test(bestAudio.mimeType || '');
+        const br = Number(fmt.bitrate) || 0;
+        const bestBr = bestAudio ? (Number(bestAudio.bitrate) || 0) : 0;
+        if (!bestAudio || (isMp4Audio && !bestIsMp4) || (isMp4Audio === bestIsMp4 && br > bestBr)) {
+          bestAudio = fmt;
+        }
+        continue;
+      }
+
+      const resKey = Number(fmt.height) || fmt.qualityLabel || String(fmt.itag || '');
+      const prev = bestVideoByRes.get(resKey);
+      if (!prev) {
+        bestVideoByRes.set(resKey, fmt);
+      } else {
+        const pNew = codecPriority(fmt.mimeType);
+        const pOld = codecPriority(prev.mimeType);
+        if (pNew > pOld || (pNew === pOld && (Number(fmt.bitrate) || 0) > (Number(prev.bitrate) || 0))) {
+          bestVideoByRes.set(resKey, fmt);
+        }
+      }
+    }
+
+    const dedupedAdaptive = [...bestVideoByRes.values()];
+    if (bestAudio) dedupedAdaptive.push(bestAudio);
+
+    for (const fmt of dedupedAdaptive) {
+      const isAudio = !!(fmt.mimeType && fmt.mimeType.startsWith('audio/'));
       const lbl = isAudio
         ? 'YT Audio ' + (fmt.audioQuality || '').replace('AUDIO_QUALITY_', '').toLowerCase()
-        : 'YT ' + (fmt.qualityLabel || '?') + ' (chỉ hình)';
+        : 'YT ' + (fmt.qualityLabel || '?') + ' (Chỉ hình)';
       reportYt(fmt.url, 'yt-adaptive', {
         label: lbl,
-        quality: fmt.qualityLabel || (isAudio ? 'audio' : ''),
+        quality: fmt.qualityLabel || (isAudio ? 'Audio' : ''),
         mimeType: fmt.mimeType || '',
         width: fmt.width || 0,
         height: fmt.height || 0,
@@ -337,7 +391,7 @@
         title: title,
         videoId: videoId,
         isAdaptive: true,
-        isAudio: !!isAudio,
+        isAudio,
       });
     }
 
@@ -349,6 +403,7 @@
     name: 'ytb',
 
     isPage: isYouTubePage,
+    matchPage: isYouTubePage,
 
     isCandidate(url, host, via) {
       if (!/(^|\.)googlevideo\.com$/i.test(host)) return null;
@@ -358,7 +413,8 @@
     },
 
     isApiRequest(url) {
-      return url && /\/youtubei\/v1\/player/i.test(url);
+      // Bỏ qua request app=android do chính extension gọi để tránh quét lại vòng lặp
+      return !!(url && /\/youtubei\/v1\/player/i.test(url) && !/[?&]app=android(?:&|$)/i.test(url));
     },
 
     onFetchRequest(raw, ctx) {
@@ -380,6 +436,20 @@
       return false;
     },
 
+    onUrlChange(href) {
+      if (!isYouTubePage()) return;
+      const newId = ytVideoIdFromUrl(href);
+      // Đặt lại trạng thái live entry khi chuyển video SPA để tránh giữ link cũ
+      if (liveYtEntry && liveYtEntry.pageId !== newId) {
+        liveYtEntry = null;
+        liveYtSeen.clear();
+        currentYtTitle = '';
+      }
+      if (newId) {
+        ensureYtCurrentReport();
+      }
+    },
+
     init(ctx) {
       if (isYouTubePage()) {
         let attempts = 0;
@@ -390,12 +460,6 @@
           }
           if (++attempts > 60) clearInterval(poll);
         }, 100);
-
-        setInterval(() => {
-          try {
-            reportYtCurrent();
-          } catch { /* ignore */ }
-        }, 3000);
       }
     },
 

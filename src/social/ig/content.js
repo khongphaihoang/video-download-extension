@@ -45,15 +45,35 @@
     return raw;
   }
 
+  function isIgAudioOnly(raw) {
+    if (typeof raw !== 'string') return false;
+    try {
+      const efg = new URL(raw).searchParams.get('efg');
+      if (!efg) return false;
+      const parsed = JSON.parse(atob(efg.replace(/_/g, '/').replace(/-/g, '+')));
+      const vtag = String((parsed && parsed.vencode_tag) || '').toLowerCase();
+      return /(?:^|[_.-])(?:audio|heaac|aac)(?:$|[_.-])/.test(vtag) || vtag.includes('audio');
+    } catch {
+      return false;
+    }
+  }
+
   function matchVideoCode(href) {
     if (!href) return null;
-    const match = href.match(/instagram\.com\/(?:reel|reels|p)\/([A-Za-z0-9_-]+)/i)
-      || href.match(/\/(?:reel|reels|p)\/([A-Za-z0-9_-]+)/i);
-    return match ? match[1] : null;
+    try {
+      const u = new URL(href, location.href);
+      // Bắt buộc host instagram.com để không khớp nhầm /reel/ của Facebook
+      if (!/(^|\.)instagram\.com$/i.test(u.hostname)) return null;
+      const match = u.pathname.match(/(?:^|\/)(?:reel|reels|p|tv)\/([A-Za-z0-9_-]+)(?:\/|$)/i)
+        || u.pathname.match(/\/stories\/[^/]+\/([0-9]+)(?:\/|$)/i);
+      return match ? match[1] : null;
+    } catch {
+      return null;
+    }
   }
 
   function extractIgJson(text, addFn, bumpStat) {
-    if (!text || text.length < 80) return;
+    if (!isInstagramPage() || !text || text.length < 80) return;
     if (
       !text.includes('video_versions') &&
       !text.includes('video_url') &&
@@ -70,19 +90,26 @@
     }
 
     const currentCode = matchVideoCode(location.href);
-    const meta = {
-      label: currentCode ? 'Đang phát' : 'Instagram Video',
-      code: currentCode || null,
-      isCurrent: !!currentCode,
-      pageUrl: location.href,
-      title: document.title || 'Instagram Video',
-    };
+    // Chỉ gắn isCurrent nếu chuỗi script có chứa đúng mã bài viết hiện tại
+    const textMatchesCurrent = !!(currentCode && text.includes(currentCode));
 
-    function recordFound(rawUrl, labelOverride) {
+    function recordFound(rawUrl, labelOverride, opts) {
       const clean = cleanMediaUrl(unescapeJson(rawUrl));
       if (!/^https?:\/\//i.test(clean)) return;
       if (/(\/v\/t51\.|\/t51\.2885|dst-jpg|dst-webp|\.jpe?g|\.png|\.webp)/i.test(clean)) return;
-      if (addFn(clean, 'ig-json', { ...meta, label: labelOverride || meta.label })) {
+      if (isIgAudioOnly(clean)) return;
+      const isDashManifest = opts && opts.isManifest;
+      // Không để URL DASH BaseURL hoặc script video gợi ý cướp quyền isCurrent/code của bài đang xem
+      const allowCurrent = !isDashManifest && !!(opts && opts.isCurrent);
+      const code = allowCurrent ? currentCode : ((opts && opts.code) || null);
+      const meta = {
+        label: labelOverride || (allowCurrent ? 'Đang phát' : 'Instagram Video'),
+        code,
+        isCurrent: allowCurrent,
+        pageUrl: location.href,
+        title: document.title || 'Instagram Video',
+      };
+      if (addFn(clean, isDashManifest ? 'ig-manifest' : 'ig-json', meta)) {
         if (bumpStat) bumpStat('ig-json');
       }
     }
@@ -92,7 +119,7 @@
       const re = new RegExp('"' + key + '"\\s*:\\s*"([^"]{20,4000})"', 'g');
       let m;
       while ((m = re.exec(text)) !== null) {
-        recordFound(m[1], key);
+        recordFound(m[1], key, { isCurrent: textMatchesCurrent });
       }
     }
 
@@ -104,7 +131,7 @@
       const urlRe = /"url"\s*:\s*"([^"]{20,4000})"/g;
       let um;
       while ((um = urlRe.exec(block)) !== null) {
-        recordFound(um[1], 'ig-version');
+        recordFound(um[1], 'ig-version', { isCurrent: textMatchesCurrent });
       }
     }
 
@@ -116,15 +143,15 @@
       const srcRe = /"src"\s*:\s*"([^"]{20,4000})"/g;
       let sm;
       while ((sm = srcRe.exec(block)) !== null) {
-        recordFound(sm[1], 'ig-resource');
+        recordFound(sm[1], 'ig-resource', { isCurrent: textMatchesCurrent });
       }
     }
 
-    // 4. Quét BaseURL trong video_dash_manifest
+    // 4. Quét BaseURL trong video_dash_manifest (chỉ làm ứng viên dự phòng, không cướp isCurrent)
     const buRe = /<BaseURL>([^<]{20,4000})<\/BaseURL>/g;
     let bm;
     while ((bm = buRe.exec(text)) !== null) {
-      recordFound(bm[1], 'ig-manifest');
+      recordFound(bm[1], 'ig-manifest', { isManifest: true, isCurrent: false });
     }
 
     // 5. Quét regex trực tiếp format video Instagram (cả dạng URL escape \/ và //)
@@ -135,7 +162,7 @@
     for (const re of directRes) {
       let dm;
       while ((dm = re.exec(text)) !== null) {
-        recordFound(dm[0], 'Instagram Video');
+        recordFound(dm[0], 'Instagram Video', { isCurrent: false });
       }
     }
   }
@@ -153,16 +180,15 @@
       const isIgPage = isInstagramPage();
       const isIgHost = /(^|\.)(fbcdn\.net|cdninstagram\.com)$/i.test(host);
 
-      // Loại bỏ ảnh
+      // Loại bỏ ảnh và track audio-only
       if (/(\/v\/t51\.|\/t51\.2885|dst-jpg|dst-webp|\.jpe?g|\.png|\.webp)/i.test(url)) return false;
+      if (isIgAudioOnly(url)) return false;
 
-      const isIgSource = source === 'ig-json'
-        || source === 'inject:ig-response'
-        || source === 'inject:ig-single-post'
+      const isExplicitIgSource = typeof source === 'string' && /^(?:ig-json|ig-manifest|inject:ig-)/i.test(source);
+      const isIgSource = isExplicitIgSource
         || source === 'inject:shortcode-match'
         || source === 'inject:shortcode-resolved'
         || source === 'inject:react-fiber'
-        || source === 'inject:ig-active-stream'
         || source === 'video-tag'
         || source === 'source-tag'
         || source === 'video-play'
@@ -171,8 +197,7 @@
         || source === 'reels-active'
         || source === 'inject:media-src'
         || source === 'inject:video-src'
-        || source === 'network-media'
-        || (typeof source === 'string' && source.includes('ig'));
+        || source === 'network-media';
 
       const hasVideoPath = /\/(?:o1\/v\/t16|v\/t50\.|v\/t64\.|o1\/v\/t24|o1\/v\/t72)/i.test(url)
         || /\.(mp4|m4v)(\?|#|$)/i.test(url)
@@ -181,7 +206,7 @@
       const isIg = (isIgPage && isIgHost && (isIgSource || hasVideoPath))
         || (isIgPage && hasVideoPath)
         || host.includes('cdninstagram.com')
-        || (typeof source === 'string' && source.includes('ig'));
+        || isExplicitIgSource;
 
       return isIg;
     },
@@ -191,10 +216,14 @@
       if (/(\/v\/t51\.|\/t51\.2885|dst-jpg|dst-webp)/i.test(url) && !FILE_RE.test(url)) {
         return { reject: true, reason: 'Ảnh Instagram (t51/dst-jpg, không phải video)' };
       }
+      if (isInstagramPage() && isIgAudioOnly(url)) {
+        return { reject: true, reason: 'Track âm thanh rời của Instagram (audio-only)' };
+      }
       return null;
     },
 
     scanScripts(s, addFn, bumpStat) {
+      if (!isInstagramPage()) return;
       if (seenIgNodes.has(s)) return;
       seenIgNodes.add(s);
       const t = s.textContent;
@@ -203,7 +232,7 @@
     },
 
     scanDeep(root, addFn, bumpStat) {
-      if (!root) return;
+      if (!root || !isInstagramPage()) return;
       document.querySelectorAll('script').forEach((s) => {
         this.scanScripts(s, addFn, bumpStat);
       });

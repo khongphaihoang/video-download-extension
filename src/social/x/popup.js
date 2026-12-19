@@ -43,7 +43,8 @@ export function isXItem(item) {
       return false;
     }
 
-    if (item.pageUrl && /(?:x\.com|twitter\.com)/i.test(item.pageUrl)) {
+    // Kiểm tra hostname chuẩn để không khớp nhầm netflix.com, dropbox.com...
+    if (item.pageUrl && isXTab(item.pageUrl)) {
       return true;
     }
 

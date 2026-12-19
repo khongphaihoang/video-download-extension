@@ -44,7 +44,7 @@
   const MEDIA_EXT_RE = /\.(mp4|m4v|m4s|webm|mkv|mov|avi|flv|m3u8|mpd|ts|f4v)(\?|#|$)/i;
 
   const MEDIA_HOST_RE =
-    /(^|\.)(video[^.]*\.fbcdn\.net|scontent[^.]*\.fbcdn\.net|cdninstagram\.com|googlevideo\.com|video\.twimg\.com|vimeocdn\.com|tiktokcdn\.com|tiktokcdn-us\.com|byteoversea\.com|ibytedtos\.com|(v[0-9]+[^.]*|webapp[^.]*)\.tiktok\.com|akamaized\.net|cloudfront\.net|mux\.com|bunnycdn\.com|streamable\.com|dailymotion\.com|viddler\.com|jwplayer\.com|brightcove\.net|kaltura\.com)$/i;
+    /(^|\.)(video[^.]*\.fbcdn\.net|scontent[^.]*\.fbcdn\.net|cdninstagram\.com|googlevideo\.com|video\.twimg\.com|vimeocdn\.com|tiktokcdn\.com|tiktokcdn-us\.com|tiktokcdn-eu\.com|tiktokv\.com|tiktokv\.us|tiktokv\.eu|byteoversea\.com|ibytedtos\.com|(v[0-9]+|webapp)[a-z0-9.-]*\.tiktok\.com|akamaized\.net|cloudfront\.net|mux\.com|bunnycdn\.com|streamable\.com|dailymotion\.com|viddler\.com|jwplayer\.com|brightcove\.net|kaltura\.com)$/i;
 
   const BAD_EXT_RE = /\.(jpe?g|png|gif|webp|avif|heic|svg|css|js|mjs|woff2?|ttf|ico|map|json)(\?|#|$)/i;
   const MAX_SCAN_CHARS = 4 * 1024 * 1024;
@@ -213,6 +213,11 @@
     }
   }
 
+  // Bỏ qua request Innertube nội bộ (app=android) để tránh hook vòng lặp khi module tự gọi API
+  function isInternalAndroidApi(url) {
+    return typeof url === 'string' && /[?&]app=android(?:&|$)/i.test(url);
+  }
+
   // ------------------------------------------------------------ hook fetch
   const nativeFetch = window.fetch;
   if (typeof nativeFetch === 'function') {
@@ -231,7 +236,7 @@
         if (typeof input === 'string') reqUrl = input;
         else if (input && typeof input.url === 'string') reqUrl = input.url;
 
-        if (reqUrl) {
+        if (reqUrl && !isInternalAndroidApi(reqUrl)) {
           const matchedModules = activeModules.filter(
             (m) => typeof m.isApiRequest === 'function' && m.isApiRequest(reqUrl)
           );
@@ -267,9 +272,11 @@
     try {
       if (url) report(String(url), 'xhr');
       const urlStr = String(url);
-      this.__vgMatchedModules = activeModules.filter(
-        (m) => typeof m.isApiRequest === 'function' && m.isApiRequest(urlStr)
-      );
+      this.__vgMatchedModules = isInternalAndroidApi(urlStr)
+        ? []
+        : activeModules.filter(
+          (m) => typeof m.isApiRequest === 'function' && m.isApiRequest(urlStr)
+        );
     } catch { /* ignore */ }
     return nativeOpen.apply(this, arguments);
   };

@@ -10,6 +10,8 @@
   const postMap = new Map();
   const urlToPostMap = new Map();
   const postKey = (code) => `tt:${code}`;
+  const TIKTOK_CDN_HOST_RE = /(^|\.)(tiktokcdn\.com|tiktokcdn-us\.com|tiktokcdn-eu\.com|tiktokv\.com|tiktokv\.us|tiktokv\.eu|byteoversea\.com|ibytedtos\.com|(v[0-9]+[^.]*|webapp[^.]*)(?:\.[^.]+)*\.tiktok\.com)$/i;
+  let lastReportedCurrentKey = '';
 
   function isTikTokPage() {
     return /(^|\.)tiktok\.com$/i.test(location.hostname);
@@ -101,28 +103,28 @@
       }
     }
 
-    // 1. downloadAddr / download_addr (ưu tiên vì nét và ít watermark)
-    addFromTarget(videoObj.downloadAddr, 4, 'download');
-    addFromTarget(videoObj.download_addr, 4, 'download');
-
-    // 2. playAddr / play_addr / playUrl / play_url
-    addFromTarget(videoObj.playAddr, 2, 'play');
-    addFromTarget(videoObj.play_addr, 2, 'play');
-    addFromTarget(videoObj.playUrl, 2, 'play');
-    addFromTarget(videoObj.play_url, 2, 'play');
-
-    // 3. bitrateInfo / bitrate_info
+    // 1. bitrateInfo / bitrate_info (ưu tiên cao nhất: nét, không watermark, ít bị 403)
     const bitrates = videoObj.bitrateInfo || videoObj.bitrate_info || videoObj.BitrateInfo;
     if (Array.isArray(bitrates)) {
       for (const b of bitrates) {
         if (!b) continue;
         const br = Number(b.Bitrate || b.bitrate || b.bit_rate) || 1000;
-        const rank = 2 + (br / 1000000);
+        const rank = 4 + (br / 1000000);
         const label = b.GearName || b.gear_name || 'bitrate';
         const target = b.PlayAddr || b.playAddr || b.play_addr;
         addFromTarget(target, rank, label);
       }
     }
+
+    // 2. playAddr / play_addr / playUrl / play_url (luồng phát trực tiếp, không watermark)
+    addFromTarget(videoObj.playAddr, 4, 'play');
+    addFromTarget(videoObj.play_addr, 4, 'play');
+    addFromTarget(videoObj.playUrl, 4, 'play');
+    addFromTarget(videoObj.play_url, 4, 'play');
+
+    // 3. downloadAddr / download_addr (dự phòng vì thường có watermark và dễ bị 403)
+    addFromTarget(videoObj.downloadAddr, 2, 'download');
+    addFromTarget(videoObj.download_addr, 2, 'download');
 
     return urls;
   }
@@ -247,6 +249,9 @@
   window.__VG_INJECT_MODULES__.tiktok = {
     name: 'tiktok',
 
+    isPage: isTikTokPage,
+    matchPage: isTikTokPage,
+
     init(ctx) {
       if (!isTikTokPage()) return;
       scanPageData(ctx);
@@ -279,7 +284,7 @@
       }
 
       // 4. Host CDN video của TikTok
-      const isTtCdn = /(^|\.)(tiktokcdn\.com|tiktokcdn-us\.com|byteoversea\.com|ibytedtos\.com|(v[0-9]+[^.]*|webapp[^.]*)\.tiktok\.com)$/i.test(host);
+      const isTtCdn = TIKTOK_CDN_HOST_RE.test(host);
 
       // 5. Nguồn trực tiếp từ TikTok post metadata hoặc React Fiber
       const isDirectTtSource = [
@@ -298,11 +303,11 @@
 
       if (via === 'fetch' || via === 'xhr') {
         const isVideo = isTtCdn && hasVideoPath;
-        return { isVideo, allow: isVideo };
+        return { isVideo };
       }
 
       const isVideo = (isTtCdn && hasVideoPath);
-      return { isVideo, allow: isVideo };
+      return { isVideo };
     },
 
     decorateCandidate(url, via, meta) {
@@ -369,13 +374,18 @@
       if (targetVideoId) {
         const entry = postMap.get(postKey(targetVideoId));
         if (entry && entry.url) {
-          ctx.report(entry.url, 'tt-single-post', {
-            isCurrent: true,
-            label: 'Đang phát',
-            code: targetVideoId,
-            title: entry.title,
-            pageUrl: location.href,
-          });
+          // Tránh spam isCurrent lặp lại cho cùng videoId + URL trên mọi API response
+          const reportKey = `${targetVideoId}|${entry.url}`;
+          if (reportKey !== lastReportedCurrentKey) {
+            lastReportedCurrentKey = reportKey;
+            ctx.report(entry.url, 'tt-single-post', {
+              isCurrent: true,
+              label: 'Đang phát',
+              code: targetVideoId,
+              title: entry.title,
+              pageUrl: location.href,
+            });
+          }
         }
       }
     },
@@ -482,6 +492,7 @@
     },
 
     onUrlChange(href, ctx) {
+      lastReportedCurrentKey = '';
       scanPageData(ctx);
     },
 

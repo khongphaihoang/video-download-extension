@@ -2,6 +2,15 @@
  * src/social/x/background.js — Xử lý dữ liệu X (Twitter) trong Background Service Worker.
  */
 
+function isXPageUrl(pageUrl) {
+  if (!pageUrl) return false;
+  try {
+    return /(^|\.)(x\.com|twitter\.com)$/i.test(new URL(pageUrl).hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function isXUrl(url) {
   try {
     const host = new URL(url).hostname;
@@ -11,9 +20,18 @@ export function isXUrl(url) {
   }
 }
 
+function isXContext(url, meta) {
+  if (url && isXUrl(url)) return true;
+  if (meta && isXPageUrl(meta.pageUrl)) return true;
+  return false;
+}
+
 export function xMediaKey(item) {
   try {
-    const code = item.code || (item.pageUrl && item.pageUrl.match(/\/(?:status|statuses)\/([0-9]{5,25})/i)?.[1]);
+    // Chỉ tạo key x:... cho item thuộc X/Twitter, tránh cướp key nền tảng khác
+    if (!item || !isXContext(item.url, item)) return item ? item.url : '';
+
+    const code = item.code || (isXPageUrl(item.pageUrl) && item.pageUrl.match(/\/(?:status|statuses)\/([0-9]{5,25})/i)?.[1]);
     if (code) return `x:${code}`;
 
     const media = new URL(item.url);
@@ -50,8 +68,8 @@ export function isIgnored(item) {
       return true;
     }
 
-    // 3. Nếu là từ trang X/Twitter, yêu cầu CDN video hợp lệ (video.twimg.com)
-    if (item.pageUrl && /(?:x\.com|twitter\.com)/i.test(item.pageUrl)) {
+    // 3. Nếu là từ trang X/Twitter (kiểm tra hostname chuẩn, tránh khớp nhầm netflix.com/dropbox.com)
+    if (item.pageUrl && isXPageUrl(item.pageUrl)) {
       const isVideoCdn = /(^|\.)video\.twimg\.com$/i.test(host);
       const hasVideoSig = /\.(mp4|m4v|webm|mov|m3u8)(\?|#|$)/i.test(item.url)
         || /\/(?:ext_tw_video|amplify_video|tweet_video|dce\/gfeed)/i.test(media.pathname);
@@ -65,6 +83,9 @@ export function isIgnored(item) {
 export const ignoreItem = isIgnored;
 
 export function updateExisting(existing, item, key) {
+  // Chỉ cập nhật cho item thuộc X/Twitter
+  if (!key || !key.startsWith('x:')) return false;
+
   let changed = false;
 
   if (item.title && (!existing.title || item.isCurrent)) {
@@ -128,7 +149,8 @@ export function updateExisting(existing, item, key) {
   const hasHighPrio = Array.isArray(item.sources) && item.sources.some((s) => HIGH_PRIO_SOURCES.includes(s));
   const existingHighPrio = Array.isArray(existing.sources) && existing.sources.some((s) => HIGH_PRIO_SOURCES.includes(s));
 
-  if ((hasHighPrio && !existingHighPrio) || (item.isCurrent && item.url && item.url !== existing.url)) {
+  const hasVariants = Array.isArray(existing.variants) && existing.variants.length > 0;
+  if (!hasVariants && ((hasHighPrio && !existingHighPrio) || (item.isCurrent && item.url && item.url !== existing.url))) {
     existing.url = item.url;
     existing.observedUrl = item.observedUrl || item.url;
     if (item.title) existing.title = item.title;
@@ -144,8 +166,10 @@ export function updateExisting(existing, item, key) {
 export const updateItem = updateExisting;
 
 export function formatFilename(url, index, meta) {
+  // Chỉ định dạng tên file cho item thuộc X/Twitter
+  if (!isXContext(url, meta)) return null;
   if (meta) {
-    const code = meta.code || (meta.pageUrl && meta.pageUrl.match(/\/(?:status|statuses)\/([0-9]{5,25})/i)?.[1]);
+    const code = meta.code || (isXPageUrl(meta.pageUrl) && meta.pageUrl.match(/\/(?:status|statuses)\/([0-9]{5,25})/i)?.[1]);
     let author = meta.author ? meta.author.replace(/[@\s]+/g, '_').trim() : '';
     let title = meta.title || meta.pageTitle || '';
 
@@ -164,7 +188,7 @@ export function formatFilename(url, index, meta) {
       return parts.join('_') + '.mp4';
     }
   }
-  return null;
+  return 'x_video.mp4';
 }
 
 /**

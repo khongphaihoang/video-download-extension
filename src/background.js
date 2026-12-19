@@ -44,7 +44,22 @@ const log = {
 log.info('Service Worker đã sẵn sàng');
 
 const PREFIX = 'tab:';
+const ORIGIN_PREFIX = 'origin:';
 const keyFor = (tabId) => PREFIX + tabId;
+const originKeyFor = (tabId) => ORIGIN_PREFIX + tabId;
+
+// Hàng đợi tuần tự hóa thao tác đọc-ghi storage.session theo từng tabId để tránh race condition
+const tabLocks = new Map();
+function withTabLock(tabId, fn) {
+  const prev = tabLocks.get(tabId) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  // Bắt lỗi riêng trên nhánh tracked để không phát sinh UnhandledPromiseRejection khi tác vụ reject
+  const tracked = next.catch(() => { }).finally(() => {
+    if (tabLocks.get(tabId) === tracked) tabLocks.delete(tabId);
+  });
+  tabLocks.set(tabId, tracked);
+  return next;
+}
 
 async function readItems(tabId) {
   const key = keyFor(tabId);
@@ -57,6 +72,16 @@ async function writeItems(tabId, list) {
   updateBadge(tabId, list.length);
 }
 
+async function readOrigin(tabId) {
+  const key = originKeyFor(tabId);
+  const store = await chrome.storage.session.get(key);
+  return store[key] || null;
+}
+
+async function writeOrigin(tabId, origin) {
+  await chrome.storage.session.set({ [originKeyFor(tabId)]: origin });
+}
+
 function getItemKey(item) {
   for (const module of socialModules) {
     if (typeof module.mediaKey !== 'function') continue;
@@ -66,53 +91,57 @@ function getItemKey(item) {
   return item.url;
 }
 
-async function addItems(tabId, incoming) {
-  const current = await readItems(tabId);
-  const byKey = new Map(current.map((i) => [getItemKey(i), i]));
-  let changed = false;
+function addItems(tabId, incoming) {
+  return withTabLock(tabId, async () => {
+    const current = await readItems(tabId);
+    const byKey = new Map(current.map((i) => [getItemKey(i), i]));
+    let changed = false;
 
-  for (const item of incoming) {
-    if (!item || !item.url) continue;
+    for (const item of incoming) {
+      if (!item || !item.url) continue;
 
-    if (socialModules.some((module) => typeof module.ignoreItem === 'function' && module.ignoreItem(item))) continue;
+      if (socialModules.some((module) => typeof module.ignoreItem === 'function' && module.ignoreItem(item))) continue;
 
-    const key = getItemKey(item);
-    const existing = byKey.get(key);
-    if (existing) {
-      let updated = false;
-      for (const module of socialModules) {
-        if (typeof module.updateItem === 'function' && module.updateItem(existing, item, key)) updated = true;
+      const key = getItemKey(item);
+      const existing = byKey.get(key);
+      if (existing) {
+        let updated = false;
+        for (const module of socialModules) {
+          if (typeof module.updateItem === 'function' && module.updateItem(existing, item, key)) updated = true;
+        }
+        if (updated) {
+          changed = true;
+        }
+        if (Array.isArray(item.sources)) {
+          const prevLen = (existing.sources || []).length;
+          existing.sources = [...new Set([...(existing.sources || []), ...item.sources])];
+          if (existing.sources.length !== prevLen) changed = true;
+        }
+        if (item.isCurrent) {
+          for (const it of current) it.isCurrent = false;
+          existing.isCurrent = true;
+          existing.foundAt = item.foundAt || Date.now();
+          if (item.title) existing.title = item.title;
+          if (item.pageUrl) existing.pageUrl = item.pageUrl;
+          changed = true;
+        }
+        continue;
       }
-      if (updated) {
-        changed = true;
-      }
-      if (Array.isArray(item.sources)) {
-        existing.sources = [...new Set([...(existing.sources || []), ...item.sources])];
-      }
+
       if (item.isCurrent) {
         for (const it of current) it.isCurrent = false;
-        existing.isCurrent = true;
-        existing.foundAt = item.foundAt || Date.now();
-        if (item.title) existing.title = item.title;
-        if (item.pageUrl) existing.pageUrl = item.pageUrl;
-        changed = true;
       }
-      continue;
+      byKey.set(key, item);
+      current.push(item);
+      changed = true;
     }
 
-    if (item.isCurrent) {
-      for (const it of current) it.isCurrent = false;
+    if (changed) {
+      await writeItems(tabId, current);
+      log.info(`[Tab ${tabId}] Đã lưu/cập nhật link. Tổng: ${current.length}`);
     }
-    byKey.set(key, item);
-    current.push(item);
-    changed = true;
-  }
-
-  if (changed) {
-    await writeItems(tabId, current);
-    log.info(`[Tab ${tabId}] Đã lưu/cập nhật link. Tổng: ${current.length}`);
-  }
-  return current.length;
+    return current.length;
+  });
 }
 
 function updateBadge(tabId, count) {
@@ -152,32 +181,45 @@ function filenameFor(url, index, meta) {
 async function probeMediaUrl(tabId, url) {
   if (tabId == null) return null;
   try {
-    return await chrome.tabs.sendMessage(tabId, { type: 'content:probe', url });
+    return await chrome.tabs.sendMessage(tabId, { type: 'content:probe', url }, { frameId: 0 });
   } catch {
     return null;
   }
 }
 
 async function downloadOne(item, index, total, tabId) {
-  const url = typeof item === 'string' ? item : item.url;
+  let url = typeof item === 'string' ? item : item.url;
   const meta = typeof item === 'object' ? item : null;
   const filename = filenameFor(url, total > 1 ? index : null, meta);
 
   // Cho phép module xử lý download đặc thù (VD: YouTube, TikTok) trước
   for (const module of socialModules) {
     if (typeof module.handleDownload !== 'function') continue;
-    const handled = await module.handleDownload(item, filename, tabId, log);
-    if (handled) return handled;
+    try {
+      const handled = await module.handleDownload(item, filename, tabId, log);
+      if (handled) return handled;
+    } catch (err) {
+      log.warn('Lỗi trong module.handleDownload:', err);
+    }
+  }
+
+  // Đọc lại item.url phòng trường hợp module.handleDownload đã đổi sang URL variant phù hợp hơn
+  if (typeof item === 'object' && item && item.url) {
+    url = item.url;
   }
 
   let probeCheck = { shouldDownload: true };
   for (const module of socialModules) {
     if (typeof module.probeDownload !== 'function') continue;
-    probeCheck = await module.probeDownload(tabId, url, probeMediaUrl, log);
-    if (probeCheck && probeCheck.shouldDownload === false) break;
+    try {
+      probeCheck = await module.probeDownload(tabId, url, probeMediaUrl, log);
+      if (probeCheck && probeCheck.shouldDownload === false) break;
+    } catch (err) {
+      log.warn('Lỗi trong module.probeDownload:', err);
+    }
   }
-  if (!probeCheck.shouldDownload) {
-    return { ok: false, url, error: probeCheck.error };
+  if (!probeCheck || !probeCheck.shouldDownload) {
+    return { ok: false, url, error: (probeCheck && probeCheck.error) || 'Không thể tải URL này' };
   }
 
   try {
@@ -247,7 +289,8 @@ function hqDownload(url, height) {
     let settled = false;
     port.onMessage.addListener((m) => {
       if (m && m.type === 'progress') {
-        chrome.runtime.sendMessage({ type: 'hq:progress', url, ...m }).catch(() => { });
+        // Đặt type: 'hq:progress' sau ...m để không bị m.type ('progress') ghi đè
+        chrome.runtime.sendMessage({ ...m, type: 'hq:progress', url }).catch(() => { });
       } else if (m && m.type === 'done') {
         settled = true;
         resolve(m);
@@ -291,17 +334,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === 'popup:list') {
     const id = msg.tabId;
-    readItems(id).then((list) => sendResponse({ ok: true, items: list, count: list.length }));
+    readItems(id).then(
+      (list) => sendResponse({ ok: true, items: list, count: list.length }),
+      (err) => sendResponse({ ok: false, error: String(err), items: [], count: 0 })
+    );
     return true;
   }
 
   if (msg.type === 'popup:clear') {
     log.info(`Xoá danh sách tab ${msg.tabId}`);
     chrome.tabs.sendMessage(msg.tabId, { type: 'content:clear' }).catch(() => { });
-    chrome.storage.session.remove(keyFor(msg.tabId)).then(() => {
+    withTabLock(msg.tabId, async () => {
+      await chrome.storage.session.remove(keyFor(msg.tabId));
       updateBadge(msg.tabId, 0);
-      sendResponse({ ok: true });
-    });
+    }).then(
+      () => sendResponse({ ok: true }),
+      (err) => sendResponse({ ok: false, error: String(err) })
+    );
     return true;
   }
 
@@ -318,8 +367,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const list = msg.items || [];
     const targetTab = msg.tabId != null ? msg.tabId : tabId;
     log.info(`Yêu cầu tải ${list.length} file`);
-    Promise.all(list.map((it, i) => downloadOne(it, i, list.length, targetTab))).then((results) =>
-      sendResponse({ ok: true, results })
+    Promise.all(list.map((it, i) => downloadOne(it, i, list.length, targetTab))).then(
+      (results) => sendResponse({ ok: true, results }),
+      (err) => sendResponse({ ok: false, error: String(err), results: [] })
     );
     return true;
   }
@@ -341,28 +391,34 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 // --------------------------------------------- dọn dữ liệu khi điều hướng
-const tabOrigins = new Map();
-
+// Lưu origin theo tab trong storage.session để không mất trạng thái khi Service Worker ngủ
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  // Chỉ dọn dữ liệu nếu tab chuyển hẳn sang website / origin khác (ví dụ: từ tiktok.com sang google.com)
-  if (changeInfo.url) {
-    try {
-      const newOrigin = new URL(changeInfo.url).origin;
-      const oldOrigin = tabOrigins.get(tabId);
-      if (oldOrigin && oldOrigin !== newOrigin) {
-        log.info(`[Tab ${tabId}] Chuyển origin từ ${oldOrigin} sang ${newOrigin} -> dọn storage`);
-        chrome.storage.session.remove(keyFor(tabId)).then(() => updateBadge(tabId, 0));
-      }
-      tabOrigins.set(tabId, newOrigin);
-    } catch { /* ignore */ }
-  } else if (changeInfo.status === 'loading' && tab && tab.url) {
-    try {
-      tabOrigins.set(tabId, new URL(tab.url).origin);
-    } catch { /* ignore */ }
+  const targetUrl = changeInfo.url || (changeInfo.status === 'loading' && tab && tab.url) || null;
+  if (!targetUrl) return;
+
+  let newOrigin;
+  try {
+    newOrigin = new URL(targetUrl).origin;
+  } catch {
+    return;
   }
+
+  // Chỉ dọn dữ liệu nếu tab chuyển hẳn sang website / origin khác (ví dụ: từ tiktok.com sang google.com)
+  withTabLock(tabId, async () => {
+    const oldOrigin = await readOrigin(tabId);
+    if (oldOrigin && oldOrigin !== newOrigin) {
+      log.info(`[Tab ${tabId}] Chuyển origin từ ${oldOrigin} sang ${newOrigin} -> dọn storage`);
+      await chrome.storage.session.remove(keyFor(tabId));
+      updateBadge(tabId, 0);
+    }
+    if (oldOrigin !== newOrigin) {
+      await writeOrigin(tabId, newOrigin);
+    }
+  }).catch(() => { });
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  tabOrigins.delete(tabId);
-  chrome.storage.session.remove(keyFor(tabId));
+  withTabLock(tabId, () =>
+    chrome.storage.session.remove([keyFor(tabId), originKeyFor(tabId)])
+  ).catch(() => { });
 });
