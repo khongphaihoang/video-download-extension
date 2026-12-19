@@ -14,7 +14,12 @@
     },
     "condition": {
       "urlFilter": "||fbcdn.net",
-      "resourceTypes": ["media", "other", "object", "xmlhttprequest"]
+      "resourceTypes": [
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
     }
   },
   {
@@ -37,7 +42,461 @@
     },
     "condition": {
       "urlFilter": "||googlevideo.com",
-      "resourceTypes": ["media", "other", "object", "xmlhttprequest"]
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 12,
+    "priority": 2,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "remove"
+        },
+        {
+          "header": "Origin",
+          "operation": "remove"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||googlevideo.com*c=ANDROID*",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 3,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.instagram.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.instagram.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||cdninstagram.com",
+      "resourceTypes": [
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 4,
+    "priority": 2,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.instagram.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.instagram.com"
+        }
+      ]
+    },
+    "condition": {
+      "regexFilter": "^https?://instagram\\.[^/]*\\.fbcdn\\.net/.*",
+      "resourceTypes": [
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 5,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.tiktok.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.tiktok.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||tiktokcdn.com",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 6,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.tiktok.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.tiktok.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||tiktokcdn-us.com",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 7,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.tiktok.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.tiktok.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||byteoversea.com",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 8,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.tiktok.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.tiktok.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||ibytedtos.com",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 9,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.tiktok.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.tiktok.com"
+        }
+      ]
+    },
+    "condition": {
+      "regexFilter": "^https?://([^/]+\\.)?tiktok\\.com/(video/tos|video/mime|.*/mp4/|play/).*",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 10,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.tiktok.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.tiktok.com"
+        }
+      ]
+    },
+    "condition": {
+      "regexFilter": "^https?://(v[0-9]+[^/]*|webapp[^/]*)\\.tiktok\\.com/.*",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 11,
+    "priority": 2,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "User-Agent",
+          "operation": "set",
+          "value": "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"
+        },
+        {
+          "header": "X-YouTube-Client-Name",
+          "operation": "set",
+          "value": "3"
+        },
+        {
+          "header": "X-YouTube-Client-Version",
+          "operation": "set",
+          "value": "21.26.364"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.youtube.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||youtube.com/youtubei/v1/player*app=android*",
+      "resourceTypes": [
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 13,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://x.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://x.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||twimg.com",
+      "resourceTypes": [
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 14,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.tiktok.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.tiktok.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||tiktokcdn-eu.com",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 15,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.tiktok.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.tiktok.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||tiktokv.com",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 16,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.tiktok.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.tiktok.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||tiktokv.us",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 17,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "Referer",
+          "operation": "set",
+          "value": "https://www.tiktok.com/"
+        },
+        {
+          "header": "Origin",
+          "operation": "set",
+          "value": "https://www.tiktok.com"
+        }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||tiktokv.eu",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "media",
+        "other",
+        "object",
+        "xmlhttprequest"
+      ]
     }
   }
 ]
